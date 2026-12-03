@@ -2,6 +2,7 @@ import { useSiteLanguage } from "@/lib/siteLanguage";
 import { useState } from "react";
 import { createFileRoute, Link, redirect, useRouter } from "@tanstack/react-router";
 import { AdminFarmerEditor, AdminInvite } from "@/components/farm/AdminAccountForms";
+import { AdminSystemHealth } from "@/components/farm/AdminSystemHealth";
 import { AdminWeather, WeatherReading } from "@/components/farm/AdminWeather";
 import { AdminDelivery } from "@/components/farm/AdminDelivery";
 import { tagnaRequest } from "@/api/base44Client";
@@ -16,7 +17,12 @@ export const Route = createFileRoute("/_authed/admin")({
 
 function AdminPage() {
   const { t } = useSiteLanguage();
-  const { users, smsOnly, smsHistory, auditLog, adminCount, adminLimit, canCreateAdmins, canDeploy, schedulerConfigured, subscriberCount, jobs } = Route.useLoaderData();
+  const { systemHealth, users, smsOnly, smsHistory, auditLog, adminCount, adminLimit, canCreateAdmins, canDeploy, schedulerConfigured, subscriberCount, jobs } = Route.useLoaderData();
+  const [latestChecks, setLatestChecks] = useState({});
+  const readings = { ...systemHealth };
+  for (const [id, value] of Object.entries(latestChecks)) {
+    if (!readings[id] || readings[id].checkedAt <= value.checkedAt) readings[id] = value;
+  }
   const [tab, setTab] = useState("Farmers");
   const farmers = users.filter(({ role }) => role !== "admin");
   const admins = users.filter(({ role }) => role === "admin");
@@ -69,12 +75,12 @@ function AdminPage() {
       <Link to="/dashboard" className="text-sm underline">{t("Back to dashboard")}</Link>
       <h1 className="font-display text-4xl font-bold">{t("Manage accounts")}</h1>
       <nav aria-label={t("Admin sections")} className="flex flex-wrap gap-2">
-        {["Farmers", "Administrators", "Action log", "SMS history", "Weather diagnostics", "Messages and deployment"].map((label) => (
+        {["Farmers", "Administrators", "Action log", "SMS history", "System health", "Weather diagnostics", "Messages and deployment"].map((label) => (
           <button key={label} type="button" aria-pressed={tab === label}
             className={`${button} aria-pressed:bg-[#ead0b3] aria-pressed:font-bold`} onClick={() => setTab(label)}>{t(label)}</button>
         ))}
       </nav>
-      <button type="button" className={button} onClick={() => router.invalidate()}>{t("Refresh")}</button>
+      {tab !== "System health" && <button type="button" className={button} onClick={() => router.invalidate()}>{t("Refresh")}</button>}
       {status && <p role="status">{t(status)}</p>}
       {tab === "Administrators" && <section className="space-y-3">
         <h2 className="font-display text-2xl font-bold">{t("Administrators")}</h2>
@@ -172,6 +178,8 @@ function AdminPage() {
           ))}
         </ul>
       </section>}
+      {tab === "System health" && <AdminSystemHealth readings={readings}
+        onReading={(id, value) => setLatestChecks(previous => ({ ...previous, [id]: value }))} />}
       {tab === "Weather diagnostics" && <AdminWeather />}
       {tab === "SMS history" && <section className="max-h-[72vh] space-y-3 overflow-y-auto">
         <h2 className="font-display text-2xl font-bold">{t("SMS advisory history")}</h2>

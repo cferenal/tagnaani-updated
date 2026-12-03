@@ -1,3 +1,5 @@
+import { systemChecks } from "../src/lib/system-checks.js";
+import { runSystemCheck } from "./system-checks.js";
 import { createHash, randomBytes, randomInt, randomUUID, scryptSync, timingSafeEqual } from "node:crypto";
 import { isPhilippineLand, isSavedPostalPoint, localLocations } from "../src/lib/locations.js";
 import { resolveSmsLocation } from "./sms-location.js";
@@ -278,6 +280,7 @@ export function createTagnaApi() {
           for (const [id, record] of Object.entries(state.messages)) {
             if (record.until <= now) delete state.messages[id];
           }
+          state.lastInboundCommand = now;
           const prior = state.messages[messageId];
           if (prior?.sent || prior?.lease > now) return null;
           if (prior) {
@@ -394,6 +397,7 @@ export function createTagnaApi() {
       let reverse;
       let climatePoint;
       let weatherZips;
+      let checkId;
       let deployHook;
       let drain;
       const output = await change((state) => {
@@ -507,6 +511,12 @@ export function createTagnaApi() {
         }
         if (path.startsWith("/admin/")) {
           if (user.role !== "admin") fail(403, "Administrator access required.");
+          if (path === "/admin/system-check" && post) {
+            if (typeof data.id !== "string" || !Object.hasOwn(systemChecks, data.id)) fail(400, "Unknown system check.");
+            limit(`system-check:${user.id}:${data.id}`, 6, minute);
+            checkId = data.id;
+            return {};
+          }
           if (path === "/admin/weather-check" && post) {
             if (!Array.isArray(data.zips) || !data.zips.length || data.zips.length > 2 ||
                 !data.zips.every(zip => typeof zip === "string" && /^\d{4}$/.test(zip))) fail(400, "Enter one or two four-digit ZIP codes.");
@@ -525,6 +535,7 @@ export function createTagnaApi() {
               subscriberCount: Object.values(state.subscriptions).filter(({ subscribed }) => subscribed).length,
               jobs: summaries(state),
               smsHistory: groupedSmsQueries(state),
+              systemHealth: state.systemHealth || {},
               auditLog: state.adminAudit || [],
               adminCount: countAdmins(state),
               adminLimit,
@@ -627,6 +638,17 @@ export function createTagnaApi() {
         }
         fail(404, "Route not found.");
       });
+      if (checkId) {
+        const check = await runSystemCheck(checkId, change);
+        const latest = await change(state => {
+          state.systemHealth ||= {};
+          if (!state.systemHealth[checkId] || state.systemHealth[checkId].checkedAt <= check.checkedAt) {
+            state.systemHealth[checkId] = check;
+          }
+          return state.systemHealth[checkId];
+        });
+        return json(200, latest);
+      }
       if (weatherZips) {
         const results = await Promise.all(weatherZips.map(async zip => {
           const places = localLocations(zip);

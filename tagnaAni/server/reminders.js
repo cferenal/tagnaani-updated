@@ -33,6 +33,7 @@ export function summaries(state) {
 export async function drainSms(change, schedule = false) {
   const claim = await change((state) => {
     const now = Date.now();
+    if (schedule) state.lastSchedulerCall = now;
     if (schedule && Number(stamp.formatToParts(now).find(({ type }) => type === "hour").value) >= 6) {
       enqueue(state, "daily", "", now);
     }

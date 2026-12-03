@@ -3,9 +3,9 @@ import { MINDANAO_LOCATIONS } from "../src/lib/farmData.js";
 const cache = new Map();
 let lastRequest = 0;
 
-export async function reverseLocation(lat, lon) {
+export async function reverseLocation(lat, lon, refresh = false) {
   const key = `${lat.toFixed(4)},${lon.toFixed(4)}`;
-  if (cache.has(key)) return cache.get(key);
+  if (!refresh && cache.has(key)) return cache.get(key);
   // Only resolve on explicit user action. Share the public provider's rate limit.
   if (Date.now() - lastRequest >= 1100) {
     lastRequest = Date.now();

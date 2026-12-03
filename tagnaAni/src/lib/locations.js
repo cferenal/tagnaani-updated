@@ -81,7 +81,7 @@ export async function lookupLocations(query, signal) {
   return [];
 }
 
-async function lookupLocationsByTown(name, signal) {
+export async function lookupLocationsByTown(name, signal) {
   const params = new URLSearchParams({ name, count: "12", language: "en", countryCode: "PH" });
   const response = await fetch(`https://geocoding-api.open-meteo.com/v1/search?${params}`, { signal });
   if (!response.ok) throw new Error("Location search is unavailable.");
