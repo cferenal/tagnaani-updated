@@ -30,12 +30,24 @@ test("farm setup resolves Tangub ZIP offline", async (t) => {
   assert.equal(network.mock.callCount(), 0);
 });
 
-test("a ZIP missing from online postal search resolves by town and province", async (t) => {
-  const result = { name: "Laoag", country_code: "PH", latitude: 18.2, longitude: 120.6 };
-  t.mock.method(globalThis, "fetch", async (url) => {
-    const name = new URL(url).searchParams.get("name");
-    const results = name === "Laoag City" ? ["Ilocos Sur", "Ilocos Norte"].map(admin2 => ({ ...result, admin2 })) : [];
-    return Response.json({ results });
-  });
-  assert.deepEqual((await lookupLocations("2900")).map(place => place.province), ["Ilocos Norte"]);
+test("every saved ZIP is available to the web picker with networking disabled", async (t) => {
+  const { default: directory } = await import("../src/lib/ph-postal-localities.json", { with: { type: "json" } });
+  const network = t.mock.method(globalThis, "fetch", () => { throw Error("offline"); });
+  assert.equal(Object.keys(directory).length, 2217);
+  for (const [zip, rows] of Object.entries(directory)) {
+    assert.match(zip, /^\d{4}$/);
+    const options = await lookupLocations(zip);
+    assert.ok(options.length > 0, zip);
+    assert.equal(options.length, rows.length, zip);
+    for (const place of options) {
+      assert.ok(place.name, zip);
+      if (place.postalIssue) assert.ok(["mailing", "unlocated"].includes(place.postalIssue));
+      else assert.ok(Number.isFinite(place.lat) && Number.isFinite(place.lon), zip);
+    }
+  }
+  assert.equal((await lookupLocations("0702"))[0].postalIssue, "mailing");
+  assert.equal((await lookupLocations("2900"))[0].province, "Ilocos Norte");
+  assert.equal((await lookupLocations("6000"))[0].name, "Cebu City");
+  assert.deepEqual(await lookupLocations("9999"), []);
+  assert.equal(network.mock.callCount(), 0);
 });

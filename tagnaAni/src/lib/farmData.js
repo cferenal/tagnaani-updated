@@ -4,7 +4,7 @@ export const MINDANAO_POSTAL_CODES = {
   9400: "Kidapawan City", 9800: "Tacurong City", 9000: "Cagayan de Oro",
   9020: "Gitagum", 9200: "Iligan City", 8700: "Malaybalay City", 8703: "Manolo Fortich",
   8709: "Valencia City", 9014: "Gingoog City", 7200: "Ozamiz City", 7214: "Tangub City",
-  7000: "Zamboanga City", 7100: "Dipolog City", 7016: "Pagadian City",
+  7400: "Jolo", 7000: "Zamboanga City", 7100: "Dipolog City", 7016: "Pagadian City",
   9600: "Cotabato City", 9700: "Marawi City", 8600: "Butuan City", 8400: "Surigao City",
 };
 

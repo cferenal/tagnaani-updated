@@ -1,11 +1,11 @@
 import { createHash, randomBytes, randomInt, randomUUID, scryptSync, timingSafeEqual } from "node:crypto";
-import { isPhilippineLand } from "../src/lib/locations.js";
+import { isPhilippineLand, isSavedPostalPoint } from "../src/lib/locations.js";
 import { resolveSmsLocation } from "./sms-location.js";
 import { monthlyClimate } from "./sms-weather.js";
 import { reverseLocation } from "./reverse-location.js";
 import { drainSms, enqueue, summaries } from "./reminders.js";
 import { openStore } from "./store.js";
-import { advisory, equalSecret, normalizePhone, parseSms, sendSms, smsHelp, SMS_LANGUAGE_SUFFIX, verifyTwilio } from "./sms.js";
+import { advisory, equalSecret, normalizePhone, parseSms, sendSms, smsFeedback, smsHelp, SMS_LANGUAGE_SUFFIX, verifyTwilio } from "./sms.js";
 
 const hash = (value) => createHash("sha256").update(value).digest("hex");
 const usernameKey = (value) => String(value ?? "").trim().toLowerCase();
@@ -43,7 +43,7 @@ function updateFarmer(state, actor, target, data) {
   const patch = { ...target.farmPatch };
   if (data.location) {
     const { name, province, region, lat, lon } = data.location;
-    if (!shortText(name) || !isPhilippineLand(lat, lon)) fail(400, "Choose a location on Philippine land.");
+    if (!shortText(name) || !(isPhilippineLand(lat, lon) || isSavedPostalPoint(data.location))) fail(400, "Choose a location on Philippine land.");
     patch.location = { name: shortText(name), province: shortText(province), region: shortText(region), lat, lon };
     changes.push({ field: "Location", before: farm.city, after: `${patch.location.name} (${lat}, ${lon})` });
     farm.city = patch.location.name;
@@ -165,6 +165,7 @@ function applySmsCommand(state, phone, command, message, now) {
     delete user.reset;
     return "Tagna-Ani: Your mobile number is verified. Return to the app to continue.";
   }
+  if (command.kind === "feedback") return smsFeedback(command);
   if (command.kind === "help") return smsHelp(command.lang);
   if (command.kind === "alerts") {
 
@@ -434,7 +435,7 @@ export function createTagnaApi() {
             fail(409, "An administrator updated your farm details. Reload your profile before saving.");
           }
           const point = data.location;
-          const location = point && isPhilippineLand(point.lat, point.lon)
+          const location = point && (isPhilippineLand(point.lat, point.lon) || isSavedPostalPoint(point))
             ? { name: shortText(point.name), province: shortText(point.province), region: shortText(point.region), lat: point.lat, lon: point.lon }
             : user.farm?.location;
           user.farm = { name: shortText(data.name) || user.farm?.name, city: shortText(data.city),
@@ -443,7 +444,7 @@ export function createTagnaApi() {
           if (user.farmPatch) {
             const { patchVersion, location, crops, problems } = data;
             user.farmPatch = { version: patchVersion,
-              location: location && isPhilippineLand(location.lat, location.lon)
+              location: location && (isPhilippineLand(location.lat, location.lon) || isSavedPostalPoint(location))
                 ? { name: shortText(location.name), province: shortText(location.province), region: shortText(location.region), lat: location.lat, lon: location.lon }
                 : user.farmPatch.location,
               crop: user.farmPatch.crop,

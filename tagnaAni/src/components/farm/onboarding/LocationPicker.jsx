@@ -83,11 +83,11 @@ export default function LocationPicker({ value, onChange }) {
         <div className="no-scrollbar max-h-56 space-y-1.5 overflow-y-auto">
           {options.map((location) => (
             <button key={`${location.name}:${location.lat}:${location.lon}`} type="button"
-              onClick={() => onChange(location)}
-              aria-pressed={value?.lat === location.lat && value?.lon === location.lon}
+              disabled={Boolean(location.postalIssue)} onClick={() => onChange(location)}
+              aria-pressed={Boolean(value) && value.lat === location.lat && value?.lon === location.lon}
               className="flex w-full items-start gap-2 rounded-xl border border-border bg-card p-3 text-left text-sm aria-pressed:border-primary aria-pressed:bg-secondary">
               <MapPin size={15} className="mt-0.5 shrink-0" />
-              <span>{location.name}<small className="block">{[location.province, location.region].filter(Boolean).join(" · ")}</small></span>
+              <span>{location.name}<small className="block">{[location.province, location.region, location.postalIssue ? t("Use the farm town or coordinates") : /^\d{4}$/.test(term) ? t("ZIP area location") : ""].filter(Boolean).join(" · ")}</small></span>
             </button>
           ))}
         </div>

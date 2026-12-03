@@ -111,3 +111,38 @@ test("Tangub ZIP starts a Bisaya advisory", () => {
   assert.equal(command.city, "Tangub City");
   assert.equal(command.lang, "BIS");
 });
+
+test("Jolo ZIP uses the bundled location and incomplete queries explain the format", async () => {
+  const { smsFeedback } = await import("./sms.js");
+  assert.equal(parseSms("7400", true), null);
+  assert.equal(parseSms("ANI 7400 | Rice | Drought BIS", true).city, "Jolo");
+  assert.match(smsFeedback(parseSms("ANI 7400", true)), /Include your crop and problem.*ANI 7400/);
+});
+
+test("SMS location failures distinguish no match, multiple matches, and outage", async (t) => {
+  const { resolveSmsLocation } = await import("./sms-location.js");
+  const { smsFeedback } = await import("./sms.js");
+  t.mock.method(globalThis, "fetch", async () => { throw Error("offline"); });
+  for (const [place, message] of [["9999", /No location match/], ["1100", /Multiple locations/],
+    ["0400", /Mailing ZIP/], ["1505", /No saved farm coordinates/], ["Unknownsville", /temporarily unavailable/]]) {
+    const result = await resolveSmsLocation({ place, lang: "ENG" });
+    assert.equal(result.kind, "feedback");
+    assert.match(smsFeedback(result), message);
+    assert.ok(smsFeedback(result).includes(place));
+  }
+});
+
+test("every ZIP reaches the correct SMS response with the geocoder offline", async (t) => {
+  const { resolveSmsLocation } = await import("./sms-location.js");
+  const { default: directory } = await import("../src/lib/ph-postal-localities.json", { with: { type: "json" } });
+  const network = t.mock.method(globalThis, "fetch", () => { throw Error("offline"); });
+  for (const [zip, rows] of Object.entries(directory)) {
+    let command = parseSms(`ANI ${zip} | Rice | Drought BIS`, true);
+    if (command.kind === "lookup") command = await resolveSmsLocation(command);
+    const expected = rows.length > 1 ? "ambiguous" : typeof rows[0][2] === "string" ? rows[0][2] : "advisory";
+    assert.equal(command.reason || command.kind, expected, zip);
+    assert.equal(command.lang, "BIS", zip);
+    if (expected === "advisory") assert.ok(command.city, zip);
+  }
+  assert.equal(network.mock.callCount(), 0);
+});

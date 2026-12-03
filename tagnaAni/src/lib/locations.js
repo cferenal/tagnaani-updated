@@ -28,39 +28,55 @@ export function savedLocation(profile) {
   return { name: profile.city, province: profile.province, region: profile.region, lat, lon };
 }
 
+// Postal coordinates from GeoNames PH (CC BY 4.0). See PH-POSTAL-SOURCES.txt.
+const normalizeName = (text) => text.normalize("NFD").replace(/\p{Diacritic}/gu, "")
+  .toLowerCase().trim().replace(/ city$/, "");
+const namedPlaces = new Map();
+const locationsByZip = new Map();
+
+for (const [zip, rows] of Object.entries(postalLocalities)) {
+  const curated = MINDANAO_LOCATIONS.find(place => place.name === MINDANAO_POSTAL_CODES[zip]);
+  const options = rows.map(([name, province, latitudeOrReason, lon]) => {
+    if (typeof latitudeOrReason === "string") return { name, province, postalIssue: latitudeOrReason };
+    return curated && rows.length === 1 ? curated : { name, province, region: "", lat: latitudeOrReason, lon };
+  });
+  locationsByZip.set(zip, options);
+  for (const place of options) {
+    if (place.postalIssue) continue;
+    const key = normalizeName(place.name);
+    const locations = namedPlaces.get(key) || [];
+    if (!locations.some(item => item.province === place.province && item.lat === place.lat && item.lon === place.lon)) {
+      locations.push(place);
+      namedPlaces.set(key, locations);
+    }
+  }
+}
+
 export function localLocations(query) {
   const q = query.trim().toLowerCase();
-  const postal = MINDANAO_POSTAL_CODES[q];
-  return MINDANAO_LOCATIONS.filter((place) => postal
-    ? postal === place.name
-    : [place.name, place.province, place.region].some((label) => label.toLowerCase().includes(q)));
+  if (/^\d{4}$/.test(q)) return locationsByZip.get(q) || [];
+  return MINDANAO_LOCATIONS.filter(place =>
+    [place.name, place.province, place.region].some(label => label.toLowerCase().includes(q)));
+}
+
+export function isSavedPostalPoint({ name, lat, lon } = {}) {
+  return typeof name === "string" && Boolean(namedPlaces.get(normalizeName(name))?.some(
+    place => place.lat === lat && place.lon === lon));
 }
 
 export async function lookupLocations(query, signal) {
-  const terms = query.split(",").map((term) => term.trim()).filter(Boolean);
-  const postal = query.match(/\b\d{4}\b/)?.[0];
-  const attempts = [...new Set([query, postal, ...terms].filter(Boolean))];
-  if (/^\d{4}$/.test(query.trim())) {
-    const bundled = localLocations(query);
-    if (bundled.length) return bundled;
-  }
+  const term = query.trim();
+  if (/^\d{4}$/.test(term)) return localLocations(term);
+  const terms = term.split(",").map(part => part.trim()).filter(Boolean);
+  const exact = namedPlaces.get(normalizeName(terms[0] || "")) || [];
+  const matched = terms.length === 2
+    ? exact.filter(place => normalizeName(place.province) === normalizeName(terms[1])) : exact;
+  if (matched.length && terms.length <= 2) return matched;
+  const postal = term.match(/\b\d{4}\b/)?.[0];
+  const attempts = [...new Set([term, postal, ...terms].filter(Boolean))];
   for (const name of attempts) {
     const options = await lookupLocationsByTown(name, signal);
     if (options.length) return options;
-  }
-  // Older postal records identify the town, but some have inaccurate coordinates.
-  // Resolve the name within its province before using it for farm weather.
-  const entries = postalLocalities[query.trim()];
-  if (Array.isArray(entries)) {
-    const normalize = (label = "") => label.normalize("NFD").replace(/\p{Diacritic}/gu, "")
-      .toLowerCase().replace(/^province of | city$/g, "").trim();
-    const groups = await Promise.all(entries.map(async ([town, province]) => {
-      if (/^\d+$/.test(town)) return [];
-      const candidates = await lookupLocationsByTown(town, signal);
-      return candidates.filter((item) => normalize(item.name) === normalize(town) &&
-        normalize(item.province) === normalize(province));
-    }));
-    return [...new Map(groups.flat().map(item => [JSON.stringify(item), item])).values()];
   }
   return [];
 }

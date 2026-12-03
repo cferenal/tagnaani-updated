@@ -22,6 +22,48 @@ const languageHelp = {
   TAG: "Opsyonal: Idagdag ang TAG o TAGALOG para sa Tagalog, o BIS o BISAYA para sa Bisaya. Halimbawa: ANI 9200 RICE DROUGHT TAG o ANI HELP TAG.",
 };
 
+const feedbackCopy = {
+  ENG: {
+    incomplete: "Include your crop and problem. Example",
+    mailing: "Mailing ZIP; send your farm town and province for",
+    unlocated: "No saved farm coordinates for ZIP",
+    unmatched: "No location match for",
+    ambiguous: "Multiple locations match",
+    unavailable: "Location lookup temporarily unavailable for",
+    retry: "Try the town and province instead.",
+    later: "Please try again later.",
+  },
+  BIS: {
+    incomplete: "Iapil ang tanom ug problema. Pananglitan",
+    mailing: "ZIP sa koreo; ipadala ang lungsod ug probinsya sa uma para sa",
+    unlocated: "Walay naka-save nga koordinado para sa ZIP",
+    unmatched: "Walay nakitang lugar para sa",
+    ambiguous: "Daghang lugar ang nitakdo sa",
+    unavailable: "Dili pa magamit ang pagpangita sa lugar para sa",
+    retry: "Gamita ang lungsod ug probinsya.",
+    later: "Sulayi pag-usab unya.",
+  },
+  TAG: {
+    incomplete: "Isama ang pananim at problema. Halimbawa",
+    mailing: "ZIP para sa koreo; ipadala ang bayan at lalawigan ng bukid para sa",
+    unlocated: "Walang naka-save na coordinate para sa ZIP",
+    unmatched: "Walang nahanap na lugar para sa",
+    ambiguous: "Maraming lugar ang tumugma sa",
+    unavailable: "Pansamantalang hindi magamit ang paghahanap para sa",
+    retry: "Gamitin ang bayan at lalawigan.",
+    later: "Subukan ulit mamaya.",
+  },
+};
+
+export function smsFeedback({ reason, place, lang }) {
+  const copy = feedbackCopy[lang] || feedbackCopy.ENG;
+  if (reason === "incomplete") {
+    return `Tagna-Ani: ${copy.incomplete}: ANI ${place} | Rice | Drought${lang === "ENG" ? "" : " " + lang}`;
+  }
+  if (reason === "mailing") return `Tagna-Ani: ${copy.mailing} "${place}".`;
+  return `Tagna-Ani: ${copy[reason]} "${place}". ${reason === "unavailable" ? copy.later : copy.retry}`;
+}
+
 export function smsHelp(lang = "ENG") {
   const [format, example, spaces, crops, problems, other] = helpCopy[lang] || helpCopy.ENG;
   return [
@@ -74,7 +116,10 @@ export function parseSms(message, allowLookup = false) {
     const short = full.replace(/ city$/, "");
     return city === full || city === short || (pipe.length > 1 && city.endsWith(` ${full}`));
   });
-  if (!rawCrop || !problem) return { kind: "help", lang };
+  if (!rawCrop || !problem) {
+    if (allowLookup && /^\d{4}$/.test(placeLabel)) return { kind: "feedback", reason: "incomplete", place: placeLabel, lang };
+    return { kind: "help", lang };
+  }
   const locality = location && (city !== placeLabel.toLowerCase() || [location.name.toLowerCase(), location.name.toLowerCase().replace(/ city$/, "")].includes(city)
     ? null : placeLabel);
   const cropKey = rawCrop.replaceAll("_", " ").toLowerCase();

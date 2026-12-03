@@ -1,0 +1,17 @@
+Philippine four-digit ZIP directory for Tagna-Ani (2026-12-03)
+
+Postal-area names and representative points are adapted from the project's GeoNames PH snapshot of 2026-11-13. GeoNames data is licensed under CC BY 4.0.
+https://download.geonames.org/export/zip/PH.zip
+https://creativecommons.org/licenses/by/4.0/
+
+Changes include normalized province labels, earlier Tagna-Ani city points, selected city-center corrections from PhilAtlas in Misamis Occidental and Davao, additional institutional mailing codes, and omission of unused and uncorroborated entries. Postal points are approximate and may differ from the farmer's field. A mailing-only or unresolved entry has no coordinates. Multiple entries per ZIP are preserved.
+
+Sources used to cross-check coverage and classifications:
+PHLPost ZIP Code Locator
+https://phlpost.gov.ph/zip-code-locator/
+PHLPost locator archived 2022-05-21
+https://web.archive.org/web/20220521073454/https://phlpost.gov.ph/zip-code-locator/
+Philippine ZIP codes 2016 directory (including leading-zero codes for institutions)
+https://www.foreclosurephilippines.com/wp-content/uploads/2019/04/zip-codes-philippines-2016-compressed.pdf
+PhilAtlas city and municipal profiles
+https://www.philatlas.com/
