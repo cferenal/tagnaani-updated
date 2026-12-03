@@ -1,6 +1,6 @@
 import { MINDANAO_LOCATIONS } from "../src/lib/farmData.js";
 import { buildCropAssumptions, buildMonthlyRotation } from "../src/lib/cropRotation.js";
-import { heatIndex } from "../src/lib/heat.js";
+import { heatEstimate } from "../src/lib/heat.js";
 import { forecast, monthlyClimate } from "./sms-weather.js";
 
 const copy = {
@@ -81,11 +81,29 @@ function rotationOption(climate, crop, start) {
   return names.length >= 2 ? names.join(" -> ") : null;
 }
 
-export async function advisory({ city, locality, crop, problem, lang, lat, lon, province }) {
+export function weatherSnapshot(location, weather) {
+  const temperature = weather?.temp ?? null;
+  const humidity = weather?.humidity ?? null;
+  const heat = heatEstimate(temperature, humidity);
+  return {
+    checkedAt: new Date().toISOString(), city: location?.name, province: location?.province,
+    lat: location?.lat, lon: location?.lon, gridLat: weather?.gridLat, gridLon: weather?.gridLon,
+    source: weather?.source ?? null, fetchedAt: weather?.fetchedAt, validAt: weather?.validAt,
+    temperature, humidity, heatIndex: heat?.value ?? null, method: heat?.method ?? null,
+    smsTemp: number(temperature) ? Math.round(temperature) : null, smsHeat: heat ? Math.round(heat.value) : null,
+  };
+}
+
+export async function advisory(command) {
+  return (await advisoryReport(command)).message;
+}
+
+export async function advisoryReport({ city, locality, crop, problem, lang, lat, lon, province }) {
   const words = copy[lang] || copy.ENG;
   const location = Number.isFinite(lat) && Number.isFinite(lon) ? { lat, lon, name: city, province }
     : MINDANAO_LOCATIONS.find(({ name }) => name === city);
   const [weather, climate] = location ? await Promise.all([forecast(location), monthlyClimate(location)]) : [null, null];
+  const diagnostics = weatherSnapshot(location, weather);
   const wx = weather || {};
   const localMonth = new Intl.DateTimeFormat("en-CA", {
     timeZone: "Asia/Manila", year: "numeric", month: "2-digit",
@@ -93,7 +111,6 @@ export async function advisory({ city, locality, crop, problem, lang, lat, lon, 
   const month = localMonth.find(({ type }) => type === "month").value;
   const year = localMonth.find(({ type }) => type === "year").value;
   const wetness = climate?.gwetBase[Number(month) - 1];
-  const heat = number(wx.temp) && number(wx.humidity) ? heatIndex(wx.temp, wx.humidity) : null;
   const amount = number(wx.rain) ? `${wx.rain} mm ${words.now}` :
     number(wx.nextHourRain) ? `${wx.nextHourRain} mm ${words.nextHour}` : null;
   const chance = number(wx.chance) ? `${Math.round(wx.chance)}${words.rainChance}` : null;
@@ -109,7 +126,7 @@ export async function advisory({ city, locality, crop, problem, lang, lat, lon, 
   const generated = new Intl.DateTimeFormat("en-PH", {
     timeZone: "Asia/Manila", dateStyle: "medium", timeStyle: "short",
   }).format(new Date());
-  return [
+  const message = [
     words.greeting,
     "",
     `${words.local} ${[locality || city, location?.province].filter(Boolean).join(", ")}.`,
@@ -117,8 +134,8 @@ export async function advisory({ city, locality, crop, problem, lang, lat, lon, 
     `${words.crop}: ${crop}`,
     `${words.problem}: ${problem}`,
     "",
-    `${words.temp}: ${show(wx.temp, " C")}`,
-    `${words.heat}: ${show(heat, " C")}`,
+    `${words.temp}: ${show(diagnostics.smsTemp, " C")}`,
+    `${words.heat}: ${show(diagnostics.smsHeat, " C")}`,
     `${words.humidity}: ${show(wx.humidity, "%")}`,
     `${words.rain}: ${[amount, chance].filter(Boolean).join("; ") || words.unavailable}`,
     `${words.solar}: ${show(wx.radiation, " W/m^2")}${weatherNote ? `, ${weatherNote}` : ""}`,
@@ -131,4 +148,5 @@ export async function advisory({ city, locality, crop, problem, lang, lat, lon, 
     "",
     `Powered by Tagna-Ani App (Generated: ${generated} PHT)`,
   ].filter((line) => line != null).join("\n");
+  return { message, diagnostics };
 }

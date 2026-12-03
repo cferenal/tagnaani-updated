@@ -24,7 +24,7 @@ async function json(url, params, options = {}) {
 export async function forecast(location) {
   const { lat, lon } = location;
   const open = await cachedLookup(`Open-Meteo:${lat.toFixed(4)},${lon.toFixed(4)}`, 10 * 60_000, async () => {
-    const { current, daily } = await json("https://api.open-meteo.com/v1/forecast", {
+    const { current, daily, latitude, longitude } = await json("https://api.open-meteo.com/v1/forecast", {
       latitude: lat, longitude: lon, timezone: "Asia/Manila", forecast_days: 1,
       current: forecastFields.join(","), daily: "precipitation_probability_max",
     });
@@ -35,19 +35,24 @@ export async function forecast(location) {
       radiation: current?.shortwave_radiation, code: current?.weather_code,
     };
     if (!Object.values(weather).some(Number.isFinite)) return null;
-    return { ...weather, source: "Open-Meteo" };
+    return { ...weather, source: "Open-Meteo", fetchedAt: new Date().toISOString(),
+      validAt: current?.time ? current.time + "+08:00" : null,
+      gridLat: latitude, gridLon: longitude };
   });
   if (open) return open;
   return cachedLookup(`MET Norway:${lat.toFixed(4)},${lon.toFixed(4)}`, 30 * 60_000, async () => {
     const result = await json("https://api.met.no/weatherapi/locationforecast/2.0/compact", {
       lat: lat.toFixed(4), lon: lon.toFixed(4),
     }, { headers: { "User-Agent": "Tagna-Ani/1.0 (tagna.aniapp@gmail.com)" } });
-    const first = result.properties?.timeseries?.[0]?.data;
+    const slot = result.properties?.timeseries?.[0];
+    const first = slot?.data;
     if (!first) return null;
     return {
       temp: first.instant?.details?.air_temperature, humidity: first.instant?.details?.relative_humidity,
       nextHourRain: first.next_1_hours?.details?.precipitation_amount,
       symbol: first.next_1_hours?.summary?.symbol_code, source: "MET Norway",
+      fetchedAt: new Date().toISOString(), validAt: slot.time,
+      gridLon: result.geometry?.coordinates?.[0], gridLat: result.geometry?.coordinates?.[1],
     };
   });
 }

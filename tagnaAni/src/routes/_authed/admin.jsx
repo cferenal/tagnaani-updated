@@ -2,6 +2,7 @@ import { useSiteLanguage } from "@/lib/siteLanguage";
 import { useState } from "react";
 import { createFileRoute, Link, redirect, useRouter } from "@tanstack/react-router";
 import { AdminFarmerEditor, AdminInvite } from "@/components/farm/AdminAccountForms";
+import { AdminWeather, WeatherReading } from "@/components/farm/AdminWeather";
 import { AdminDelivery } from "@/components/farm/AdminDelivery";
 import { tagnaRequest } from "@/api/base44Client";
 
@@ -68,7 +69,7 @@ function AdminPage() {
       <Link to="/dashboard" className="text-sm underline">{t("Back to dashboard")}</Link>
       <h1 className="font-display text-4xl font-bold">{t("Manage accounts")}</h1>
       <nav aria-label={t("Admin sections")} className="flex flex-wrap gap-2">
-        {["Farmers", "Administrators", "Action log", "SMS history", "Messages and deployment"].map((label) => (
+        {["Farmers", "Administrators", "Action log", "SMS history", "Weather diagnostics", "Messages and deployment"].map((label) => (
           <button key={label} type="button" aria-pressed={tab === label}
             className={`${button} aria-pressed:bg-[#ead0b3] aria-pressed:font-bold`} onClick={() => setTab(label)}>{t(label)}</button>
         ))}
@@ -171,6 +172,7 @@ function AdminPage() {
           ))}
         </ul>
       </section>}
+      {tab === "Weather diagnostics" && <AdminWeather />}
       {tab === "SMS history" && <section className="max-h-[72vh] space-y-3 overflow-y-auto">
         <h2 className="font-display text-2xl font-bold">{t("SMS advisory history")}</h2>
         <p className="text-sm">{t("Requests are grouped by sender. Shows up to 1,000 requests from the last 30 days. A relay acceptance does not confirm delivery to the phone.")}</p>
@@ -179,12 +181,15 @@ function AdminPage() {
           <details key={phone} className="rounded-xl border border-[#643100]/25 p-3">
             <summary className="cursor-pointer font-bold">{phone} · {queries.length} {queries.length === 1 ? t("query") : t("queries")}</summary>
             <ul className="mt-2 divide-y divide-[#643100]/20">
-              {queries.map(({ id, at, city, crop, problem, lang, status }) => (
+              {queries.map(({ id, at, city, crop, problem, lang, status, diagnostics }) => (
                 <li key={id} className="break-words py-2 text-sm">
                   <p className="font-semibold">{city} · {t(crop)} · {t(problem)}</p>
                   <p>{new Date(at).toLocaleString("en-PH", { timeZone: "Asia/Manila" })} · {lang} · {
                     { pending: "Pending", accepted: "Relay accepted", failed: "Relay failed" }[status]
                   }</p>
+                  <details className="mt-1"><summary className="cursor-pointer">{t("Weather diagnostics")}</summary>
+                    {diagnostics ? <WeatherReading data={diagnostics} /> : <p>{t("No weather snapshot recorded for this request.")}</p>}
+                  </details>
                 </li>
               ))}
             </ul>

@@ -1,11 +1,12 @@
 import { createHash, randomBytes, randomInt, randomUUID, scryptSync, timingSafeEqual } from "node:crypto";
-import { isPhilippineLand, isSavedPostalPoint } from "../src/lib/locations.js";
+import { isPhilippineLand, isSavedPostalPoint, localLocations } from "../src/lib/locations.js";
 import { resolveSmsLocation } from "./sms-location.js";
-import { monthlyClimate } from "./sms-weather.js";
+import { forecast, monthlyClimate } from "./sms-weather.js";
 import { reverseLocation } from "./reverse-location.js";
 import { drainSms, enqueue, summaries } from "./reminders.js";
 import { openStore } from "./store.js";
-import { advisory, equalSecret, normalizePhone, parseSms, sendSms, smsFeedback, smsHelp, SMS_LANGUAGE_SUFFIX, verifyTwilio } from "./sms.js";
+import { advisoryReport, weatherSnapshot } from "./sms-advisory.js";
+import { equalSecret, normalizePhone, parseSms, sendSms, smsFeedback, smsHelp, SMS_LANGUAGE_SUFFIX, verifyTwilio } from "./sms.js";
 
 const hash = (value) => createHash("sha256").update(value).digest("hex");
 const usernameKey = (value) => String(value ?? "").trim().toLowerCase();
@@ -298,7 +299,16 @@ export function createTagnaApi() {
         });
         if (delivery) {
           try {
-            await sendSms(phone, typeof delivery.reply === "string" ? delivery.reply : await advisory(delivery.reply));
+            let message = delivery.reply;
+            if (typeof message !== "string") {
+              const report = await advisoryReport(message);
+              await change((state) => {
+                const query = state.smsQueries?.find(entry => entry.id === messageId);
+                if (query) query.diagnostics = report.diagnostics;
+              });
+              message = report.message;
+            }
+            await sendSms(phone, message);
           } catch (err) {
             await change((state) => {
               state.messages[messageId].lease = 0;
@@ -383,6 +393,7 @@ export function createTagnaApi() {
       let resetDelivery;
       let reverse;
       let climatePoint;
+      let weatherZips;
       let deployHook;
       let drain;
       const output = await change((state) => {
@@ -496,6 +507,13 @@ export function createTagnaApi() {
         }
         if (path.startsWith("/admin/")) {
           if (user.role !== "admin") fail(403, "Administrator access required.");
+          if (path === "/admin/weather-check" && post) {
+            if (!Array.isArray(data.zips) || !data.zips.length || data.zips.length > 2 ||
+                !data.zips.every(zip => typeof zip === "string" && /^\d{4}$/.test(zip))) fail(400, "Enter one or two four-digit ZIP codes.");
+            limit(`weather-check:${user.id}`, 30, minute);
+            weatherZips = [...new Set(data.zips)];
+            return {};
+          }
           if (path === "/admin/users" && !post) {
             const accounts = Object.values(state.users);
             const linked = new Set(accounts.map(({ phone }) => phone));
@@ -609,6 +627,17 @@ export function createTagnaApi() {
         }
         fail(404, "Route not found.");
       });
+      if (weatherZips) {
+        const results = await Promise.all(weatherZips.map(async zip => {
+          const places = localLocations(zip);
+          if (!places.length) return { zip, error: "Unknown ZIP code" };
+          if (places.length > 1) return { zip, error: "Shared ZIP code", places: places.map(place => place.name) };
+          const [place] = places;
+          if (place.postalIssue) return { zip, error: "No farm coordinates for this ZIP", places: [place.name] };
+          return { zip, diagnostics: weatherSnapshot(place, await forecast(place)) };
+        }));
+        return json(200, { results });
+      }
       if (climatePoint) return json(200, { climate: await monthlyClimate(climatePoint) });
       if (reverse) return json(200, { location: await reverseLocation(reverse.lat, reverse.lon) });
       if (drain) return json(200, await drainSms(change));
