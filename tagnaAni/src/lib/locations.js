@@ -1,3 +1,4 @@
+import postalLocalities from "./ph-postal-localities.json" with { type: "json" };
 import land from "./philippines-land.json" with { type: "json" };
 import { MINDANAO_LOCATIONS, MINDANAO_POSTAL_CODES } from "./farmData.js";
 
@@ -39,19 +40,41 @@ export async function lookupLocations(query, signal) {
   const terms = query.split(",").map((term) => term.trim()).filter(Boolean);
   const postal = query.match(/\b\d{4}\b/)?.[0];
   const attempts = [...new Set([query, postal, ...terms].filter(Boolean))];
+  if (/^\d{4}$/.test(query.trim())) {
+    const bundled = localLocations(query);
+    if (bundled.length) return bundled;
+  }
   for (const name of attempts) {
-    const params = new URLSearchParams({ name, count: "12", language: "en", countryCode: "PH" });
-    const response = await fetch(`https://geocoding-api.open-meteo.com/v1/search?${params}`, { signal });
-    if (!response.ok) throw new Error("Location search is unavailable.");
-    const { results = [] } = await response.json();
-    const options = results.filter((item) => item.country_code === "PH" &&
-      (!/^\d{4}$/.test(name) || item.postcodes?.includes(name)) &&
-      Number.isFinite(item.latitude) && Number.isFinite(item.longitude))
-      .map((item) => ({
-        name: item.name, province: item.admin2, region: item.admin1,
-        lat: item.latitude, lon: item.longitude,
-      }));
+    const options = await lookupLocationsByTown(name, signal);
     if (options.length) return options;
   }
+  // Older postal records identify the town, but some have inaccurate coordinates.
+  // Resolve the name within its province before using it for farm weather.
+  const entries = postalLocalities[query.trim()];
+  if (Array.isArray(entries)) {
+    const normalize = (label = "") => label.normalize("NFD").replace(/\p{Diacritic}/gu, "")
+      .toLowerCase().replace(/^province of | city$/g, "").trim();
+    const groups = await Promise.all(entries.map(async ([town, province]) => {
+      if (/^\d+$/.test(town)) return [];
+      const candidates = await lookupLocationsByTown(town, signal);
+      return candidates.filter((item) => normalize(item.name) === normalize(town) &&
+        normalize(item.province) === normalize(province));
+    }));
+    return [...new Map(groups.flat().map(item => [JSON.stringify(item), item])).values()];
+  }
   return [];
+}
+
+async function lookupLocationsByTown(name, signal) {
+  const params = new URLSearchParams({ name, count: "12", language: "en", countryCode: "PH" });
+  const response = await fetch(`https://geocoding-api.open-meteo.com/v1/search?${params}`, { signal });
+  if (!response.ok) throw new Error("Location search is unavailable.");
+  const { results = [] } = await response.json();
+  return results.filter((item) => item.country_code === "PH" &&
+    (!/^\d{4}$/.test(name) || item.postcodes?.includes(name)) &&
+    Number.isFinite(item.latitude) && Number.isFinite(item.longitude))
+    .map((item) => ({
+      name: item.name, province: item.admin2, region: item.admin1,
+      lat: item.latitude, lon: item.longitude,
+    }));
 }

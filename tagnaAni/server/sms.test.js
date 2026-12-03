@@ -104,3 +104,10 @@ test("advisory syntax accepts one or two pipes and preserves a barangay prefix",
   assert.equal(smsHelp("ENG").includes("\n\nCrop presets:"), true);
   assert.equal(smsHelp("TAG").includes("\n\nKaraniwang problema sa bukid:"), true);
 });
+
+test("Tangub ZIP starts a Bisaya advisory", () => {
+  const command = parseSms("ANI 7214 | Rice | Drought BIS", true);
+  assert.equal(command.kind, "advisory");
+  assert.equal(command.city, "Tangub City");
+  assert.equal(command.lang, "BIS");
+});

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { isPhilippineLand, localLocations, savedLocation } from "../src/lib/locations.js";
+import { isPhilippineLand, localLocations, lookupLocations, savedLocation } from "../src/lib/locations.js";
 
 test("farm setup finds a bundled Philippine ZIP without a network request", () => {
   assert.deepEqual(localLocations(" 9200 ").map(({ name }) => name), ["Iligan City"]);
@@ -20,4 +20,22 @@ test("an existing farm keeps its actual coordinates when reopened", () => {
   assert.equal(savedLocation(profile).lat, profile.latitude);
   assert.equal(savedLocation(profile).lon, profile.longitude);
   assert.equal(savedLocation({ city: "Iligan City" }).lon, 124.2452);
+});
+
+test("farm setup resolves Tangub ZIP offline", async (t) => {
+  const network = t.mock.method(globalThis, "fetch", () => assert.fail("unexpected network lookup"));
+  const [place] = await lookupLocations(" 7214 ");
+  assert.equal(place.name, "Tangub City");
+  assert.equal(place.province, "Misamis Occidental");
+  assert.equal(network.mock.callCount(), 0);
+});
+
+test("a ZIP missing from online postal search resolves by town and province", async (t) => {
+  const result = { name: "Laoag", country_code: "PH", latitude: 18.2, longitude: 120.6 };
+  t.mock.method(globalThis, "fetch", async (url) => {
+    const name = new URL(url).searchParams.get("name");
+    const results = name === "Laoag City" ? ["Ilocos Sur", "Ilocos Norte"].map(admin2 => ({ ...result, admin2 })) : [];
+    return Response.json({ results });
+  });
+  assert.deepEqual((await lookupLocations("2900")).map(place => place.province), ["Ilocos Norte"]);
 });

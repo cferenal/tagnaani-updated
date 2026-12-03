@@ -3,7 +3,7 @@ export const MINDANAO_POSTAL_CODES = {
   8200: "Mati City", 9500: "General Santos City", 9506: "Koronadal City",
   9400: "Kidapawan City", 9800: "Tacurong City", 9000: "Cagayan de Oro",
   9020: "Gitagum", 9200: "Iligan City", 8700: "Malaybalay City", 8703: "Manolo Fortich",
-  8709: "Valencia City", 9014: "Gingoog City", 7200: "Ozamiz City",
+  8709: "Valencia City", 9014: "Gingoog City", 7200: "Ozamiz City", 7214: "Tangub City",
   7000: "Zamboanga City", 7100: "Dipolog City", 7016: "Pagadian City",
   9600: "Cotabato City", 9700: "Marawi City", 8600: "Butuan City", 8400: "Surigao City",
 };
@@ -28,6 +28,7 @@ export const MINDANAO_LOCATIONS = [
   { name: "Valencia City", province: "Bukidnon", region: "Northern Mindanao", lat: 7.9064, lon: 125.0945 },
   { name: "Gingoog City", province: "Misamis Oriental", region: "Northern Mindanao", lat: 8.8278, lon: 125.1 },
   { name: "Manolo Fortich", province: "Bukidnon", region: "Northern Mindanao", lat: 8.3736, lon: 124.8653 },
+  { name: "Tangub City", province: "Misamis Occidental", region: "Northern Mindanao", lat: 8.0610, lon: 123.7509 },
   { name: "Ozamiz City", province: "Misamis Occidental", region: "Northern Mindanao", lat: 8.1481, lon: 123.8413 },
   { name: "Zamboanga City", province: "Zamboanga del Sur", region: "Zamboanga Peninsula", lat: 6.9214, lon: 122.079 },
   { name: "Dipolog City", province: "Zamboanga del Norte", region: "Zamboanga Peninsula", lat: 8.5872, lon: 123.3408 },
