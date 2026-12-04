@@ -1,6 +1,7 @@
 import { readOpenMeteo, readMetNorway, readMonthlyClimate } from "./sms-weather.js";
 import { reverseLocation } from "./reverse-location.js";
 import { localLocations, lookupLocationsByTown } from "../src/lib/locations.js";
+import { operationsChecks } from "./operations-checks.js";
 import { parseSms } from "./sms.js";
 
 const pht = ms => new Date(ms).toLocaleString("en-PH", { timeZone: "Asia/Manila" }) + " PHT";
@@ -20,6 +21,7 @@ export async function runSystemCheck(id, change) {
 }
 
 async function measure(id, change) {
+  if (Object.hasOwn(operationsChecks, id)) return change(state => operationsChecks[id](state, Date.now()));
   const [point] = localLocations("9200");
   if (id === "open" || id === "met") {
     const wx = await (id === "open" ? readOpenMeteo : readMetNorway)(point);

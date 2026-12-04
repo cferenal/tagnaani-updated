@@ -1,4 +1,5 @@
 import { systemChecks } from "../src/lib/system-checks.js";
+import { recordLocationFeedback } from "./operations-checks.js";
 import { runSystemCheck } from "./system-checks.js";
 import { createHash, randomBytes, randomInt, randomUUID, scryptSync, timingSafeEqual } from "node:crypto";
 import { isPhilippineLand, isSavedPostalPoint, localLocations } from "../src/lib/locations.js";
@@ -136,7 +137,10 @@ function recentSmsQueries(state, now) {
 
 function updateSmsQuery(state, id, status) {
   const query = state.smsQueries?.find((entry) => entry.id === id);
-  if (query) query.status = status;
+  if (query) {
+    query.status = status;
+    query.finishedAt = Date.now();
+  }
 }
 
 function groupedSmsQueries(state) {
@@ -261,6 +265,7 @@ export function createTagnaApi() {
           ? verifyTwilio(req.headers["x-twilio-signature"], process.env.TWILIO_WEBHOOK_URL, data, process.env.TWILIO_AUTH_TOKEN)
           : equalSecret(req.headers.authorization, `Bearer ${process.env.SMS_INBOUND_SECRET || ""}`) && process.env.SMS_INBOUND_SECRET;
         if (!authorized) fail(403, "Invalid SMS webhook authentication.");
+        const receivedAt = Date.now();
         const phone = normalizePhone(twilio ? data.From : data.from);
         const message = twilio ? data.Body : data.message;
         const inboundId = twilio ? data.MessageSid : data.id;
@@ -288,13 +293,14 @@ export function createTagnaApi() {
             return prior;
           }
 
+          recordLocationFeedback(state, command, now);
           const reply = applySmsCommand(state, phone, command, message, now);
           const record = { reply, lease: now + minute, until: now + 24 * 60 * minute };
           state.messages[messageId] = record;
           if (command.kind === "advisory") {
             const { city, locality, crop, problem, lang } = command;
             state.smsQueries = [
-              { id: messageId, phone, at: now, city: locality || city, crop, problem, lang, status: "pending" },
+              { id: messageId, phone, at: now, receivedAt, city: locality || city, crop, problem, lang, status: "pending" },
               ...recentSmsQueries(state, now).slice(0, smsHistoryLimit - 1),
             ];
           }

@@ -1,4 +1,15 @@
 {
+  "Today's daily SMS batch": ["Mga pang-araw-araw na SMS ngayon", "Mga adlaw-adlaw nga SMS karon"],
+  "SMS queue progress": ["Usad ng pila ng SMS", "Kahimtang sa pila sa SMS"],
+  "Advisory reply time": ["Tagal ng pagtugon sa payo", "Oras sa pagtubag sa tambag"],
+  "Weather in outgoing advisories": ["Panahon sa ipinadalang payo", "Panahon sa gipadalang tambag"],
+  "SMS location and format issues": ["Problema sa lokasyon at format ng SMS", "Problema sa lugar ug pormat sa SMS"],
+  "Clear": ["Walang aberya", "Walay problema"],
+  "Scheduled": ["Naka-iskedyul", "Nakatakda"],
+  "Completed": ["Kumpleto", "Nahuman"],
+  "In progress": ["Isinasagawa", "Gipadayon"],
+  "Idle": ["Walang gawain", "Walay buluhaton"],
+
   "System health": ["Kalagayan ng sistema", "Kahimtang sa sistema"],
   "Check all": ["Suriin lahat", "Susiha tanan"],
   "Checking…": ["Sinusuri…", "Gisusi…"],

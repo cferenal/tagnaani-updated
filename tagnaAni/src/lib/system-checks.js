@@ -1,4 +1,9 @@
 export const systemChecks = {
+  dailyRun: "Today's daily SMS batch",
+  queue: "SMS queue progress",
+  replyTiming: "Advisory reply time",
+  advisoryWeather: "Weather in outgoing advisories",
+  inputIssues: "SMS location and format issues",
   open: "Open-Meteo forecast",
   met: "MET Norway forecast",
   climate: "NASA POWER climatology",

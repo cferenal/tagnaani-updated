@@ -72,8 +72,10 @@ export async function drainSms(change, schedule = false) {
     delete state.smsLease;
     const now = Date.now();
     state.smsPacingUntil = now + pacingMs;
-    const entry = state.smsJobs?.find(({ id }) => id === claim.jobId)?.recipients.find(({ phone }) => phone === claim.phone);
+    const job = state.smsJobs?.find(({ id }) => id === claim.jobId);
+    const entry = job?.recipients.find(({ phone }) => phone === claim.phone);
     if (entry) {
+      job.lastProgressAt = now;
       if (accepted) entry.status = "accepted";
       else if (entry.attempts >= 3) entry.status = "failed";
       else entry.retryAt = now + 30_000;
