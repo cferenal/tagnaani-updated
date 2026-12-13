@@ -5,10 +5,17 @@ const HEADERS = {
   "X-Bantay-Local": "1",
 };
 
+const DEADLINE="tagna:session_until";
+const DAY=86400000;
+function rememberDeadline(until){
+  try{window.localStorage.setItem(DEADLINE,String(until));window.dispatchEvent(new Event("tagna-deadline"))}catch{}
+}
 const SESSION_KEY = "tagna:session_user";
 export function getSessionUser() {
   if (typeof window === "undefined") return null;
   try {
+    const until=Number(window.localStorage.getItem(DEADLINE));
+    if(!until || until<=Date.now())return null;
     return JSON.parse(window.localStorage.getItem(SESSION_KEY));
   } catch {
     return null;
@@ -17,7 +24,7 @@ export function getSessionUser() {
 
 export function setSessionUser(user) {
   if (user) window.localStorage.setItem(SESSION_KEY, JSON.stringify(user));
-  else window.localStorage.removeItem(SESSION_KEY);
+  else {window.localStorage.removeItem(SESSION_KEY);window.localStorage.removeItem(DEADLINE);}
 }
 
 export async function tagnaRequest(path, data) {
@@ -33,7 +40,8 @@ export async function tagnaRequest(path, data) {
 
 export async function refreshSession() {
   try {
-    const { user } = await tagnaRequest("/me");
+    const { user,until } = await tagnaRequest("/me");
+    rememberDeadline(until);
     setSessionUser(user);
     return user;
   } catch (error) {
@@ -62,6 +70,7 @@ if (typeof window !== "undefined") {
 
 async function authenticate(path, username, password) {
   const { user } = await tagnaRequest(path, { username, password });
+  rememberDeadline(Date.now()+DAY);
   setSessionUser(user);
   return user;
 }
@@ -268,3 +277,35 @@ if (typeof globalThis !== "undefined") {
 
 export const base44 = db;
 export default db;
+// Browser interaction renews the session. Background polling never counts as activity.
+if(typeof window!=="undefined"){
+  let last=0,timer,waiting=false;
+  const deadline=()=>{try{return Number(localStorage.getItem(DEADLINE))}catch{return 0}};
+  function expire(){
+    clearTimeout(timer);
+    const left=deadline()-Date.now();
+    if(left>0){timer=setTimeout(expire,Math.min(left,DAY));return}
+    if(deadline() || (!["/","/login","/register","/forgot-password","/about","/contact"].includes(location.pathname)&&!location.pathname.startsWith("/guides"))){
+      setSessionUser(null);
+      if(location.pathname!=="/login") location.replace("/login");
+    }
+  }
+  async function touch(ev){
+    if(!ev.isTrusted||document.hidden||!deadline())return;
+    if(Date.now()>=deadline())return expire();
+    if(waiting||Date.now()-last<60000)return;
+    last=Date.now();waiting=true;
+    try{
+      const {until}=await tagnaRequest("/activity",{});
+      if(deadline()){rememberDeadline(until);expire()}
+    }catch(e){
+      if(e.status===401){setSessionUser(null);location.replace("/login")}
+    }finally{waiting=false}
+  }
+  for(const event of ["pointerdown","keydown","wheel","touchstart"])window.addEventListener(event,touch,{passive:true});
+  window.addEventListener("storage",e=>{if(e.key===DEADLINE)expire()});
+  window.addEventListener("tagna-deadline",expire);
+  window.addEventListener("pageshow",()=>{if(deadline())expire()});
+  document.addEventListener("visibilitychange",()=>{if(!document.hidden&&deadline())expire()});
+  if(deadline())expire();
+}

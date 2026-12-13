@@ -33,7 +33,18 @@ export function summaries(state) {
   }));
 }
 
-export async function drainSms(change, schedule = false) {
+export function todayKey(now){
+  return "daily:"+stamp.format(now).split(",")[0];
+}
+export function overdueJob(state,now){
+  const key=todayKey(now);
+  if(now<Date.parse(key.slice(6)+"T06:15:00+08:00")) return null;
+  const existing=(state.smsJobs||[]).find(j=>j.kind==="daily" && todayKey(j.createdAt)===key);
+  if(existing) return existing.recipients.some(r=>!r.status)?existing:null;
+  if(!Object.values(state.subscriptions).some(s=>s.subscribed)) return null;
+  return enqueue(state,"daily","",now);
+}
+export async function drainSms(change, schedule = false, onlyJob = null) {
   const claim = await change((state) => {
     const now = Date.now();
     if (schedule) state.lastSchedulerCall = now;
@@ -42,8 +53,15 @@ export async function drainSms(change, schedule = false) {
     }
     const pending = [];
     for (const job of state.smsJobs || []) {
-      if (job.createdAt <= now - ttl || (!schedule && job.kind === "daily")) continue;
+      if (job.createdAt <= now - ttl || (job.kind==="daily" && todayKey(job.createdAt)!==todayKey(now))) continue;
+      if(onlyJob ? job.id!==onlyJob : (!schedule && job.kind==="daily")) continue;
       for (const entry of job.recipients) {
+        // A process restart during a send leaves an uncertain outcome. Never repeat it blindly.
+        if(job.kind==="daily" && !entry.status && (entry.uncertain || (entry.attempts && !entry.retryAt && !(state.smsLease?.until>now)))){
+          entry.status="failed";entry.uncertain=true;
+          const row=state.requestLog?.find(r=>r.id===job.id+":"+entry.phone);
+          if(row) Object.assign(row,{status:"unknown",reason:"No final update"});
+        }
         if (!entry.status && !state.subscriptions[entry.phone]?.subscribed) { entry.status = "skipped"; batchRow(state,job,entry,now); }
         if (!entry.status) pending.push({ job, entry });
       }
@@ -94,7 +112,7 @@ export async function drainSms(change, schedule = false) {
       else {
         entry.reason = failed[1];
         if (failed[0] === "unknown") entry.uncertain = true;
-        if (entry.attempts >= 3) entry.status = "failed";
+        if (entry.attempts >= 3 || (entry.uncertain && job.kind==="daily")) entry.status = "failed";
         else entry.retryAt = now + 30_000;
       }
       batchRow(state,job,entry,now);
@@ -103,7 +121,7 @@ export async function drainSms(change, schedule = false) {
         state.requestLog[0].reason="Relay result unknown";
       }
     }
-    return { pending: summaries(state).filter(({ kind }) => schedule || kind !== "daily")
+    return { pending: summaries(state).filter(({ id,kind }) => onlyJob ? id===onlyJob : kind==="daily" ? schedule && id===todayKey(now) : true)
       .reduce((total, job) => total + job.pending, 0), retryAfterMs: pacingMs, accepted };
   });
 }

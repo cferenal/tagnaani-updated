@@ -9,7 +9,7 @@ import { isPhilippineLand, isSavedPostalPoint, localLocations } from "../src/lib
 import { resolveSmsLocation } from "./sms-location.js";
 import { forecast, monthlyClimate } from "./sms-weather.js";
 import { reverseLocation } from "./reverse-location.js";
-import { drainSms, enqueue, summaries } from "./reminders.js";
+import { drainSms, enqueue, summaries, overdueJob } from "./reminders.js";
 import { openStore } from "./store.js";
 import { advisoryReport, weatherSnapshot } from "./sms-advisory.js";
 import { equalSecret, normalizePhone, parseSms, sendSms, smsFeedback, smsHelp, SMS_LANGUAGE_SUFFIX, verifyTwilio } from "./sms.js";
@@ -19,7 +19,7 @@ const usernameKey = (value) => String(value ?? "").trim().toLowerCase();
 const validUser = (name) => /^[a-z0-9][a-z0-9_.-]{1,39}$/i.test(name);
 const validPassword = (password) => typeof password === "string" && password.length >= 12 && password.length <= 128;
 const minute = 60_000;
-const sessionLifetime = 7 * 24 * 60 * minute;
+const sessionLifetime = 24 * 60 * minute;
 const sessionName = "tagna_session";
 const adminLimit = 7;
 const countAdmins = (state) => Object.values(state.users).filter(({ role }) => role === "admin").length;
@@ -197,6 +197,19 @@ function applySmsCommand(state, phone, command, message, now) {
 
 export function createTagnaApi() {
   const events = [];
+  const draining=new Set();
+  async function manualDaily(id){
+    if(draining.has(id)) return;
+    draining.add(id);
+    try{
+      for(;;){
+        const result=await drainSms(change,false,id);
+        if(!result.pending) break;
+        await new Promise(resolve=>setTimeout(resolve, Math.max(1000,result.retryAfterMs||6500)));
+      }
+    }catch{ console.warn("Daily batch paused. Check the queue and resume with sms send overdue."); }
+    finally{draining.delete(id);}
+  }
   const change = openStore();
   const ready = Promise.resolve().then(() => change((state) => {
     const username = process.env.TAGNA_ADMIN_USERNAME?.trim();
@@ -207,7 +220,7 @@ export function createTagnaApi() {
     const current = Object.hasOwn(state.users, key) && state.users[key];
     if (current?.role !== "admin" && current) throw new Error("Admin username is already registered.");
     if (!current && countAdmins(state) >= adminLimit) throw new Error("The seven administrator slots are in use.");
-    if (!current || !matches(password, current.passwordHash)) {
+    if (!current || (!current.passwordManaged && !matches(password, current.passwordHash))) {
       const id = current?.id || randomUUID();
       for (const [token, session] of Object.entries(state.sessions)) {
         if (session.id === id) delete state.sessions[token];
@@ -421,7 +434,7 @@ export function createTagnaApi() {
           for (const [id, session] of Object.entries(state.sessions)) {
             if (session.until <= Date.now()) delete state.sessions[id];
           }
-          state.sessions[hash(token)] = { key, id: state.users[key].id, until: Date.now() + sessionLifetime };
+          state.sessions[hash(token)] = { idleVersion:1, key, id: state.users[key].id, until: Date.now() + sessionLifetime };
           return publicUser(state.users[key], state);
         });
         if (!user) fail(400, "Invalid or expired reset code.");
@@ -443,14 +456,19 @@ export function createTagnaApi() {
       let drain;
       const output = await change((state) => {
         const session = sessionId && state.sessions[sessionId];
-        const user = session?.until > Date.now() && state.users[session.key];
+        const user = session?.idleVersion===1 && session.until > Date.now() && state.users[session.key];
         if (path === "/logout" && post) {
           if (session) delete state.sessions[sessionId];
           sessionCookie(res, "", 0);
           return { ok: true };
         }
-        if (!user) fail(401, "Please log in.");
-        if (path === "/me" && !post) return { user: publicUser(user, state) };
+        if (!user || session.id!==user.id) fail(401, "Please log in.");
+        if (path === "/activity" && post) {
+          session.until=Date.now()+sessionLifetime;
+          sessionCookie(res,token,sessionLifetime/1000);
+          return {until:session.until};
+        }
+        if (path === "/me" && !post) return { user: publicUser(user, state),until:session.until };
         if (path === "/password/first-login" && post && user.mustChangePassword) {
           limit(`first-password:${user.id}`, 10, 15 * minute);
           if (!validPassword(data.password)) fail(400, "Use a password between 12 and 128 characters.");
@@ -576,6 +594,52 @@ export function createTagnaApi() {
             session.terminalUntil=Date.now()+300000;
             const command=cmd.startsWith("sms search ")?"sms search":cmd.startsWith("simulate ")?"simulate":cmd;
             state.terminalHistory=[{at:Date.now(),command},...(state.terminalHistory||[]).slice(0,99)];
+            if(cmd==="sms send overdue"){
+              limit("manualDaily:"+user.id,5,minute);
+              const job=overdueJob(state,Date.now());
+              if(!job) return {text:"No overdue reminders to send. Check sms daily. Manual sending starts at 6:15 AM PHT."};
+              if(!process.env.MACRODROID_REPLY_URL && !process.env.TWILIO_FROM_NUMBER) fail(409,"Configure SMS sending first.");
+              terminal={daily:job.id};
+              audit(state,user,{username:job.id},"Started or resumed overdue reminders");
+              return {};
+            }
+            if(cmd==="passwd"||cmd.startsWith("passwd ")||cmd.startsWith("user edit ")){
+              const key=cmd==="passwd"?session.key:cmd.split(" ").at(-1);
+              const target=Object.hasOwn(state.users,key)&&state.users[key];
+              if(!target)fail(404,"Account not found.");
+              if(cmd.startsWith("user edit ")){
+                if(target.role!=="user")fail(400,"Farm details are only available for farmer accounts.");
+                if(!data.edit) return {form:"edit",id:target.id,username:target.username,crop:target.farm?.crop,problem:target.farm?.problem,city:target.farm?.city};
+                if(data.id!==target.id)fail(409,"Account changed. Open the editor again.");
+                const edit={};
+                for(const field of ["crop","problem","phone"]) if(shortText(data.edit[field])) edit[field]=shortText(data.edit[field]);
+                if(data.edit.zip){
+                  if(!/^\d{4}$/.test(data.edit.zip))fail(400,"Enter a four-digit ZIP.");
+                  const places=localLocations(data.edit.zip);
+                  if(places.length!==1||places[0].postalIssue)fail(400,"Unknown or shared ZIP. Use Farmers to select the exact location.");
+                  edit.location=places[0];
+                }
+                if(!Object.keys(edit).length)fail(400,"Enter at least one new detail.");
+                updateFarmer(state,user,target,edit);
+                return {text:"Farm details saved. A changed phone requires verification."};
+              }
+              if(!data.credentials)return {form:"password",id:target.id,username:target.username,self:key===session.key};
+              if(data.id!==target.id)fail(409,"Account changed. Try again.");
+              limit("change-password:"+user.id,5,15*minute);
+              const {current,next}=data.credentials;
+              if(typeof current!=="string"||current.length>128||!matches(current,user.passwordHash))fail(400,"Incorrect owner password.");
+              if(!validPassword(next)||matches(next,target.passwordHash)||next===current)fail(400,"Use a different password of 12 to 128 characters, distinct from the owner password.");
+              const self=key===session.key;
+              target.passwordHash=passwordHash(next);
+              if(self) target.passwordManaged=true;
+              else target.mustChangePassword=true;
+              delete target.reset;
+              delete target.pairing;
+              revoke(state,target.id);
+              audit(state,user,target,self?"Changed owner password":"Issued temporary password");
+              if(self)sessionCookie(res,"",0);
+              return {signedOut:self,text:self?"Password changed. Sign in again.":"Temporary password set for "+target.username+". They must change it at sign-in."};
+            }
             if(cmd.startsWith("sms retry ")){
               if(data.confirm!=="RETRY") fail(400,"Type RETRY to confirm.");
               const key=cmd.split(" ")[2];
@@ -658,6 +722,7 @@ export function createTagnaApi() {
             webId = randomUUID();
             begin(state,webId,"",{kind:"redeploy"},Date.now(),user.username);
             state.lastDeployRequest = Date.now();
+            state.deployment={request:webId,at:state.lastDeployRequest,status:"Submitting request"};
             audit(state, user, { username: "Tagna-Ani" }, "Requested redeploy");
             return { ok: true };
           }
@@ -734,6 +799,10 @@ export function createTagnaApi() {
       });
       if(terminal){
         try{
+          if(terminal.daily){
+            void manualDaily(terminal.daily);
+            return json(200,{text:"Processing today’s pending reminders only. Run sms daily for progress. No previous days will be sent."});
+          }
           if(terminal.retry){
             await dispatchReply(...terminal.retry);
             return json(200,{text:"Retry submitted. Check Request log for the latest phone result."});
@@ -780,11 +849,25 @@ export function createTagnaApi() {
         let response;
         try { response = await fetch(deployHook, { method: "POST", redirect: "error", signal: AbortSignal.timeout(8000) }); }
         catch(err) {
-          await change(state=>finish(state,webId,"unknown","No final update"));
+          await change(state=>{
+            finish(state,webId,"unknown","No final update");
+            if(state.deployment?.request===webId)state.deployment.status="Request outcome unknown";
+          });
           throw err;
         }
-        await change(state=>finish(state,webId,response.ok?"requested":"failed",response.ok?"":"Render rejected request"));
+        const body=await response.json().catch(()=>({}));
+        const deployId=body?.deploy?.id||body?.deployId||body?.id;
+        await change(state=>{
+          finish(state,webId,response.ok?"requested":"failed",response.ok?"":"Render rejected request");
+          if(state.deployment?.request===webId){
+            state.deployment.status=response.status===202?"Queued":response.ok?"Accepted by Render":"Rejected by Render";
+            if(response.ok && /^dep-[a-z0-9]+$/i.test(deployId))state.deployment.id=deployId;
+          }
+        });
         if (!response.ok) fail(502, "Render did not accept this deploy request.");
+        output.text=response.status===202?"Render queued your deployment.":"Render accepted your deployment request.";
+        output.text+=" Run render deploy status for the latest build.";
+        output.watch=Boolean(process.env.RENDER_API_KEY && process.env.RENDER_SERVICE_ID);
       }
       if (resetDelivery) {
         await sendSms(resetDelivery.phone, `Tagna-Ani reset code: ${resetDelivery.code}. Expires in 10 minutes. Keep this code private.`);

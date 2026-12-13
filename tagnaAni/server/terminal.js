@@ -4,7 +4,7 @@ import {systemChecks} from "../src/lib/system-checks.js";
 import {requestRows} from "./request-log.js";
 import {localLocations} from "../src/lib/locations.js";
 import {normalizePhone,parseSms,advisory} from "./sms.js";
-import {forecast} from "./sms-weather.js";
+import {forecast,readMonthlyClimate} from "./sms-weather.js";
 import {resolveSmsLocation} from "./sms-location.js";
 import {commands} from "../src/lib/terminal-commands.js";
 
@@ -60,12 +60,21 @@ async function db(cmd){
  }catch{return "Database probe failed. Check Neon availability and the Render DATABASE_URL."}
  finally{await pool.end()}
 }
-async function deployments(){
+async function deployments(latest=false,request){
+ const summary=request?"Last admin request • "+time(request.at)+" • "+request.status+"\n":"";
+ const tracked=latest && request?.id;
+
  const {RENDER_API_KEY:key,RENDER_SERVICE_ID:id}=process.env;
- if(!key||!/^srv-[a-z0-9]+$/i.test(id||"")) return "Deployment history needs RENDER_SERVICE_ID and a read-only RENDER_API_KEY. See Render → Deploys.";
- const res=await fetch("https://api.render.com/v1/services/"+id+"/deploys?limit=8",{headers:{Authorization:"Bearer "+key},redirect:"error",signal:AbortSignal.timeout(6000)});
+ if(!key||!/^srv-[a-z0-9]+$/i.test(id||"")) return summary+"Currently running: "+version()+"\nDeployment history needs RENDER_SERVICE_ID and a read-only RENDER_API_KEY. See Render → Deploys.";
+ const res=await fetch("https://api.render.com/v1/services/"+id+"/deploys"+(tracked?"/"+encodeURIComponent(tracked):"?limit=8"),{headers:{Authorization:"Bearer "+key},redirect:"error",signal:AbortSignal.timeout(6000)});
  if(!res.ok) return "Render returned HTTP "+res.status+". Check read permissions.";
- return (await res.json()).map(({deploy:d})=>[time(d.createdAt),d.status,d.commit?.id?.slice(0,10)].join("  ")).join("\n")||"No deployments found";
+ const records=await res.json();
+ if(latest){
+   const item=tracked?(records.deploy||records):records[0]?.deploy;
+   if(!item) return "No deployment found.";
+   return summary+(tracked?"Requested deployment • ":"Latest Render deployment • ")+item.status.replaceAll("_"," ")+" • "+(item.commit?.id?.slice(0,12)||item.id)+" • "+time(item.createdAt)+"\nCurrently running: "+version();
+ }
+ return records.map(({deploy:d})=>[time(d.createdAt),d.status,d.commit?.id?.slice(0,10)].join("  ")).join("\n")||"No deployments found";
 }
 async function weather(zip,onlyLocation){
  const places=localLocations(zip);
@@ -77,7 +86,19 @@ export async function runCommand(cmd,s,events){
  const now=Date.now(),users=Object.values(s.users),sub=Object.values(s.subscriptions).filter(x=>x.subscribed).length;
  const args=cmd.split(" "),last=args.at(-1);
  const info=["Web process reachable • "+uptime(),"Build "+version(),process.env.DATABASE_URL?"PostgreSQL connected":"Local SQLite",users.length+" accounts • "+sub+" active SMS subscriptions"];
- if(cmd==="help") return commands.join("\n")+"\nsms retry <attempt ID>  (confirm with RETRY)\nUse sms search followed by a mobile number. Logs accept 1–100 rows. Simulation never sends texts.";
+ if(cmd==="user list")return users.map(u=>u.username+"  "+u.role+(u.mustChangePassword?"  temporary password":"")).join("\n");
+ if(cmd==="render deploy status")return deployments(true,s.deployment);
+ if(cmd==="nasa status"||cmd.startsWith("nasa status ")){
+   const zip=args[2]||"9200", places=localLocations(zip);
+   if(places.length!==1||places[0].postalIssue) return zip+" • Cannot identify a single location with coordinates. Try location "+zip;
+   const p=places[0];
+   const data=await readMonthlyClimate(p).catch(()=>null);
+   const counts=["rainBase","tempBase","gwetBase"].map(k=>data?.[k]?.filter(Number.isFinite).length||0);
+   return "NASA POWER • "+p.name+" ("+zip+")"+(args[2]?"":" • default test location")+"\n"+
+    (counts.every(n=>n===12)?"Working":counts.some(Boolean)?"Partial coverage":"No usable data. Retry later.")+
+    " • Historical monthly climate values, January through December\nRainfall "+counts[0]+"/12   Maximum temperature "+counts[1]+"/12   Root-zone wetness "+counts[2]+"/12\nTest another location with nasa status <ZIP>.";
+ }
+ if(cmd==="help") return "sms send overdue sends pending reminders for today after 6:15 AM PHT. SMS charges may apply.\npasswd [username] opens a password form. Never type a password in a command.\nuser edit <username> opens the farmer editor.\n"+commands.join("\n")+"\nsms retry <attempt ID>  (confirm with RETRY)\nUse sms search followed by a mobile number. Logs accept 1–100 rows. Simulation never sends texts.";
  if(cmd==="history") return s.terminalHistory.map(x=>time(x.at)+"  "+x.command).join("\n");
  if(cmd==="whoami") return "precesion / primary administrator";
  if(cmd==="version") return version();
@@ -117,7 +138,12 @@ export async function runCommand(cmd,s,events){
      if(probe.startsWith("Database probe failed")) issues.push(probe);
      rows.unshift(...info,"Database read verified by the authenticated request.",probe);
    }
-   return [issues.length?"CHECK NEXT\n"+issues.map((m,i)=>(i+1)+". "+m).join("\n"):"No flagged issues in these checks. Phone delivery is unverified.",...rows].join("\n\n");
+   if((full||cmd==="sms daily") && rows.some(x=>x.includes("daily SMS batch — Overdue"))){
+     issues.unshift("Run sms send overdue to send today's missing reminders. SMS charges may apply.");
+     const cutoff = Math.floor((now+8*3600000)/86400000)*86400000-2*3600000;
+     if(!s.lastSchedulerCall||s.lastSchedulerCall<cutoff) issues.unshift("No authenticated scheduler call since 6 AM PHT. Check the external schedule and workflow runs.");
+   }
+   return [issues.length?"CHECK NEXT\n"+issues.map((m,i)=>(i+1)+". "+m).join("\n"):(full?"No flagged issues in these checks. Phone delivery is unverified.":"No flagged issues in these checks."),...rows].join("\n\n");
  }
  if(cmd.startsWith("sms ")){
    let list=smsRows(s);
