@@ -1,3 +1,4 @@
+import { AdminTerminal } from "@/components/farm/AdminTerminal";
 import { AdminRequests, labels } from "@/components/farm/AdminRequests";
 import { useSiteLanguage } from "@/lib/siteLanguage";
 import { useState } from "react";
@@ -18,7 +19,7 @@ export const Route = createFileRoute("/_authed/admin")({
 
 function AdminPage() {
   const { t } = useSiteLanguage();
-  const { systemHealth, users, smsOnly, smsHistory, auditLog, adminCount, adminLimit, canCreateAdmins, canDeploy, schedulerConfigured, subscriberCount, jobs } = Route.useLoaderData();
+  const { systemHealth, users, smsOnly, smsHistory, auditLog, adminCount, adminLimit, canCreateAdmins, canTerminal, canDeploy, schedulerConfigured, subscriberCount, jobs } = Route.useLoaderData();
   const [latestChecks, setLatestChecks] = useState({});
   const readings = { ...systemHealth };
   for (const [id, value] of Object.entries(latestChecks)) {
@@ -76,13 +77,14 @@ function AdminPage() {
       <Link to="/dashboard" className="text-sm underline">{t("Back to dashboard")}</Link>
       <h1 className="font-display text-4xl font-bold">{t("Manage accounts")}</h1>
       <nav aria-label={t("Admin sections")} className="flex flex-wrap gap-2">
-        {["Farmers", "Administrators", "Request log", "Action log", "SMS history", "System health", "Weather diagnostics", "Messages and deployment"].map((label) => (
+        {["Farmers", "Administrators", "Request log", "Action log", "SMS history", "System health", "Weather diagnostics", "Messages and deployment", ...(canTerminal ? ["Terminal"] : [])].map((label) => (
           <button key={label} type="button" aria-pressed={tab === label}
             className={`${button} aria-pressed:bg-[#ead0b3] aria-pressed:font-bold`} onClick={() => setTab(label)}>{t(label)}</button>
         ))}
       </nav>
       {tab === "Request log" && <AdminRequests />}
-      {tab !== "Request log" && tab !== "System health" && <button type="button" className={button} onClick={() => router.invalidate()}>{t("Refresh")}</button>}
+      {tab === "Terminal" && canTerminal && <AdminTerminal canDeploy={canDeploy} />}
+      {tab !== "Terminal" && tab !== "Request log" && tab !== "System health" && <button type="button" className={button} onClick={() => router.invalidate()}>{t("Refresh")}</button>}
       {status && <p role="status">{t(status)}</p>}
       {tab === "Administrators" && <section className="space-y-3">
         <h2 className="font-display text-2xl font-bold">{t("Administrators")}</h2>

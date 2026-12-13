@@ -1,3 +1,5 @@
+import { runCommand } from "./terminal.js";
+import { parseCommand } from "../src/lib/terminal-commands.js";
 import { begin, finish, failure, requestRows, recordResult } from "./request-log.js";
 import { systemChecks } from "../src/lib/system-checks.js";
 import { recordLocationFeedback } from "./operations-checks.js";
@@ -194,6 +196,7 @@ function applySmsCommand(state, phone, command, message, now) {
 }
 
 export function createTagnaApi() {
+  const events = [];
   const change = openStore();
   const ready = Promise.resolve().then(() => change((state) => {
     const username = process.env.TAGNA_ADMIN_USERNAME?.trim();
@@ -237,8 +240,46 @@ export function createTagnaApi() {
     }
   }
 
+  async function dispatchReply(delivery,phone,messageId,receiptId) {
+        if (delivery) {
+          let stage = "prepare";
+          try {
+            let message = delivery.reply;
+            if (typeof message !== "string") {
+              const report = await advisoryReport(message);
+              await change((state) => {
+                const query = state.smsQueries?.find(entry => entry.id === messageId);
+                if (query) query.diagnostics = report.diagnostics;
+              });
+              message = report.message;
+            }
+            stage = "relay";
+            await sendSms(phone, message,receiptId);
+          } catch (err) {
+            await change((state) => {
+              if(state.requestLog?.find(r=>r.id===messageId)?.phoneResult==="sent") return;
+              state.messages[messageId].lease = 0;
+              finish(state,messageId,...failure(err,stage));
+              console.warn("Tagna-Ani SMS", receiptId, failure(err,stage)[1]);
+              updateSmsQuery(state, messageId, "failed");
+            });
+            throw err;
+          }
+          await change((state) => {
+            const record = state.messages[messageId];
+            record.sent = true;
+            delete record.reply;
+            finish(state,messageId,"accepted");
+            updateSmsQuery(state, messageId, "accepted");
+          });
+        }
+  }
+
   return async function handleApi(req, res, path) {
     const json = (status, data) => {
+      const category = path.startsWith("/admin/") ? "Admin" : path.startsWith("/sms/") ? "SMS" : path==="/health" ? "Health" : "App";
+      events.unshift({at:Date.now(),path:category,status});
+      events.length=Math.min(events.length,100);
       res.writeHead(status, { "Content-Type": "application/json", "Cache-Control": "no-store" });
       res.end(JSON.stringify(data));
     };
@@ -323,38 +364,7 @@ export function createTagnaApi() {
           }
           return record;
         });
-        if (delivery) {
-          let stage = "prepare";
-          try {
-            let message = delivery.reply;
-            if (typeof message !== "string") {
-              const report = await advisoryReport(message);
-              await change((state) => {
-                const query = state.smsQueries?.find(entry => entry.id === messageId);
-                if (query) query.diagnostics = report.diagnostics;
-              });
-              message = report.message;
-            }
-            stage = "relay";
-            await sendSms(phone, message,receiptId);
-          } catch (err) {
-            await change((state) => {
-              if(state.requestLog?.find(r=>r.id===messageId)?.phoneResult==="sent") return;
-              state.messages[messageId].lease = 0;
-              finish(state,messageId,...failure(err,stage));
-              console.warn("Tagna-Ani SMS", receiptId, failure(err,stage)[1]);
-              updateSmsQuery(state, messageId, "failed");
-            });
-            throw err;
-          }
-          await change((state) => {
-            const record = state.messages[messageId];
-            record.sent = true;
-            delete record.reply;
-            finish(state,messageId,"accepted");
-            updateSmsQuery(state, messageId, "accepted");
-          });
-        }
+        await dispatchReply(delivery,phone,messageId,receiptId);
         return respond();
       }
 
@@ -428,6 +438,7 @@ export function createTagnaApi() {
       let webId;
       let weatherZips;
       let checkId;
+      let terminal;
       let deployHook;
       let drain;
       const output = await change((state) => {
@@ -546,6 +557,50 @@ export function createTagnaApi() {
         }
         if (path.startsWith("/admin/")) {
           if (user.role !== "admin") fail(403, "Administrator access required.");
+          const privileged = session.key === "precesion" && ownerKey() === "precesion"
+            && usernameKey(user.username) === "precesion" && session.id === user.id;
+          if (path === "/admin/terminal" && post) {
+            if (!privileged) fail(403,"Only precesion can open the terminal.");
+            limit("terminal:"+user.id,40,minute);
+            if(data.lock===true){delete session.terminalUntil;return {ok:true};}
+            if(data.unlock===true){
+              limit("unlock:"+user.id,5,15*minute);
+              if(typeof data.password!=="string" || data.password.length>128 || !matches(data.password,user.passwordHash)) fail(403,"Incorrect password.");
+              session.terminalUntil=Date.now()+300000;
+              return {text:"Terminal unlocked. Type help or run diagnose."};
+            }
+            if(!(session.terminalUntil>Date.now())) fail(423,"Unlock the terminal again.");
+            const cmd=parseCommand(data.command);
+            if(!cmd || cmd==="clear" || cmd==="render deploy") fail(400,"Unknown command. Type help.");
+            if(["diagnose","health --all"].includes(cmd)) limit("diagnose:"+user.id,3,minute);
+            session.terminalUntil=Date.now()+300000;
+            const command=cmd.startsWith("sms search ")?"sms search":cmd.startsWith("simulate ")?"simulate":cmd;
+            state.terminalHistory=[{at:Date.now(),command},...(state.terminalHistory||[]).slice(0,99)];
+            if(cmd.startsWith("sms retry ")){
+              if(data.confirm!=="RETRY") fail(400,"Type RETRY to confirm.");
+              const key=cmd.split(" ")[2];
+              const rows=(state.requestLog||[]).filter(r=>r.receiptId?.startsWith(key));
+              const row=rows[0], old=state.messages[row?.id], now=Date.now();
+              if(rows.length!==1 || row.status!=="failed" || !["help","feedback","advisory"].includes(row.kind)
+                || !old?.reply || old.sent || old.until<=now || old.lease>now || row.attempts>=3)
+                fail(409,"Retry unavailable. Only retained, definitely failed help, location and advisory replies with fewer than three attempts qualify.");
+              limit("retry:"+user.id,3,minute);
+              old.lease=now+minute;
+              row.attempts++;
+              row.receiptId=randomUUID();
+              row.status="pending";
+              delete row.finishedAt;
+              delete row.reason;
+              row.retryAt=now;
+              const query=state.smsQueries?.find(q=>q.id===row.id);
+              if(query) {query.status="pending";delete query.finishedAt;}
+              audit(state,user,{username:row.phone},"Retried failed SMS");
+              terminal={retry:[old,row.phone,row.id,row.receiptId]};
+              return {};
+            }
+            terminal={cmd,state};
+            return {};
+          }
           if (path === "/admin/requests" && !post) return {rows: requestRows(state)};
           if (path === "/admin/system-check" && post) {
             if (typeof data.id !== "string" || !Object.hasOwn(systemChecks, data.id)) fail(400, "Unknown system check.");
@@ -566,7 +621,8 @@ export function createTagnaApi() {
             const active = new Set(Object.values(state.sessions)
               .filter(({ until }) => until > Date.now()).map(({ id }) => id));
             return {
-              canDeploy: session.key === ownerKey() && Boolean(process.env.RENDER_DEPLOY_HOOK_URL),
+              canTerminal: privileged,
+              canDeploy: privileged && Boolean(process.env.RENDER_DEPLOY_HOOK_URL),
               schedulerConfigured: Boolean(process.env.SMS_DAILY_SECRET),
               subscriberCount: Object.values(state.subscriptions).filter(({ subscribed }) => subscribed).length,
               jobs: summaries(state),
@@ -590,7 +646,7 @@ export function createTagnaApi() {
             };
           }
           if (path === "/admin/redeploy" && post) {
-            if (session.key !== ownerKey()) fail(403, "Only the primary admin can redeploy.");
+            if (!privileged) fail(403, "Only precesion can redeploy.");
             if (data.confirm !== "REDEPLOY") fail(400, "Type REDEPLOY to confirm.");
             try {
               deployHook = new URL(process.env.RENDER_DEPLOY_HOOK_URL);
@@ -676,6 +732,16 @@ export function createTagnaApi() {
         }
         fail(404, "Route not found.");
       });
+      if(terminal){
+        try{
+          if(terminal.retry){
+            await dispatchReply(...terminal.retry);
+            return json(200,{text:"Retry submitted. Check Request log for the latest phone result."});
+          }
+          const value=await runCommand(terminal.cmd,terminal.state,events);
+          return json(200,typeof value==="string"?{text:value}:{report:value});
+        } catch {return json(502,{error:terminal.retry?"Retry did not complete. Review Request log before trying again.":"Check failed. Retry or open System health for individual checks."});}
+      }
       if (checkId) {
         const check = await runSystemCheck(checkId, change);
         const latest = await change(state => {

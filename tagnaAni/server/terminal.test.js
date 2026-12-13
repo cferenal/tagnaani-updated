@@ -1,0 +1,81 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {Readable} from "node:stream";
+import {createTagnaApi} from "./api.js";
+import {parseCommand} from "../src/lib/terminal-commands.js";
+import {runCommand} from "./terminal.js";
+
+test("only the precesion owner can access terminal and deploy, administrators retain logs",async t=>{
+ const original={...process.env}, real=global.fetch;
+ t.after(()=>{process.env=original;global.fetch=real});
+ const password="local-testing-pass";
+ process.env={TAGNA_LOCAL_DB:":memory:",TAGNA_ADMIN_USERNAME:"prECEsion",TAGNA_ADMIN_PASSWORD:password,RENDER_DEPLOY_HOOK_URL:"https://api.render.com/deploy/mock?key=never-show-this"};
+ let deploys=0;
+ global.fetch=async url=>{
+   if(String(url).startsWith("https://api.render.com/deploy/")){deploys++;return new Response("ok")}
+   throw Error("offline");
+ };
+ const api=createTagnaApi();
+ let cookie="";
+ async function call(path,body){
+  const req=Readable.from(body?[JSON.stringify(body)]:[]);
+  Object.assign(req,{method:body?"POST":"GET",headers:{cookie,authorization:"Bearer test","content-type":"application/json"},socket:{}});
+  const res={setHeader(k,v){if(k.toLowerCase()==="set-cookie")cookie=String(v).split(";")[0]},writeHead(n){this.status=n},end(v){this.body=JSON.parse(v)}};
+  await api(req,res,path);
+  return res;
+ }
+ const term=data=>call("/admin/terminal",data),run=command=>term({command}),deploy=()=>call("/admin/redeploy",{confirm:"REDEPLOY"});
+ assert.equal((await run("status")).status,401);
+ await call("/login",{username:"precesion",password});
+ const owner=cookie;
+ assert.equal((await call("/admin/users")).body.canTerminal,true);
+ assert.equal((await run("status")).status,423);
+ assert.equal((await term({unlock:true,password})).status,200);
+ assert.equal((await run("status ; echo")).status,400);
+ assert.doesNotMatch((await run("render env")).body.text,/never-show-this|local-testing-pass/);
+ const report=(await run("diagnose")).body.text;
+ assert.match(report,/Missing setup/);
+ assert.match(report,/NASA POWER/);
+ assert.equal(deploys,0);
+ process.env.MACRODROID_REPLY_URL="https://trigger.macrodroid.com/mock";
+ process.env.SMS_INBOUND_SECRET="test";
+ let attempts=0;
+ global.fetch=async()=>new Response("mock",{status:++attempts===1?400:200});
+ await call("/sms/inbound",{from:"09123456789",message:"ANI HELP",id:"test"});
+ const id=(await call("/admin/requests")).body.rows[0].receiptId.slice(0,10);
+ const command="sms retry "+id;
+ assert.equal((await run(command)).status,400);
+ assert.equal((await term({command,confirm:"RETRY"})).status,200);
+ assert.equal((await term({command,confirm:"RETRY"})).status,409);
+ assert.equal(attempts,2);
+ global.fetch=async()=>{deploys++;return new Response("ok")};
+ await term({lock:true});
+ assert.equal((await run("status")).status,423);
+ const {temporaryPassword}=(await call("/admin/create",{username:"second"})).body;
+ await call("/login",{username:"second",password:temporaryPassword});
+ assert.equal((await call("/password/first-login",{password})).status,200);
+ await call("/login",{username:"second",password});
+ const admin=await call("/admin/users");
+ assert.equal(admin.body.canTerminal,false);
+ assert.equal(admin.body.canDeploy,false);
+ assert.ok(admin.body.auditLog.length);
+ assert.ok(admin.body.smsHistory);
+ assert.equal((await call("/admin/requests")).status,200);
+ assert.equal((await term({unlock:true,password})).status,403);
+ assert.equal((await run("diagnose")).status,403);
+ assert.equal((await deploy()).status,403);
+ assert.equal(deploys,0);
+ cookie=owner;
+ process.env.TAGNA_ADMIN_USERNAME="second";
+ assert.equal((await deploy()).status,403);
+ process.env.TAGNA_ADMIN_USERNAME="precesion";
+ assert.equal((await deploy()).status,200);
+ assert.equal((await deploy()).status,429);
+ assert.equal(deploys,1);
+});
+test("commands are bounded, data export excludes tokens and phone numbers",async()=>{
+ for(const x of ["SELECT users","sms logs 101","render env DATABASE_URL","simulate ANI 9200\nhelp","__proto__"])assert.equal(parseCommand(x),"");
+ const s={users:{a:{role:"admin",phone:"private",passwordHash:"hidden"}},sessions:{},subscriptions:{},messages:{}};
+ assert.doesNotMatch(JSON.stringify(await runCommand("db export",s,[])),/private|hidden/);
+ assert.match(await runCommand("location 9200",s,[]),/Iligan/);
+});
