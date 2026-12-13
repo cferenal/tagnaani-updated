@@ -1,3 +1,4 @@
+import { AdminRequests, labels } from "@/components/farm/AdminRequests";
 import { useSiteLanguage } from "@/lib/siteLanguage";
 import { useState } from "react";
 import { createFileRoute, Link, redirect, useRouter } from "@tanstack/react-router";
@@ -75,12 +76,13 @@ function AdminPage() {
       <Link to="/dashboard" className="text-sm underline">{t("Back to dashboard")}</Link>
       <h1 className="font-display text-4xl font-bold">{t("Manage accounts")}</h1>
       <nav aria-label={t("Admin sections")} className="flex flex-wrap gap-2">
-        {["Farmers", "Administrators", "Action log", "SMS history", "System health", "Weather diagnostics", "Messages and deployment"].map((label) => (
+        {["Farmers", "Administrators", "Request log", "Action log", "SMS history", "System health", "Weather diagnostics", "Messages and deployment"].map((label) => (
           <button key={label} type="button" aria-pressed={tab === label}
             className={`${button} aria-pressed:bg-[#ead0b3] aria-pressed:font-bold`} onClick={() => setTab(label)}>{t(label)}</button>
         ))}
       </nav>
-      {tab !== "System health" && <button type="button" className={button} onClick={() => router.invalidate()}>{t("Refresh")}</button>}
+      {tab === "Request log" && <AdminRequests />}
+      {tab !== "Request log" && tab !== "System health" && <button type="button" className={button} onClick={() => router.invalidate()}>{t("Refresh")}</button>}
       {status && <p role="status">{t(status)}</p>}
       {tab === "Administrators" && <section className="space-y-3">
         <h2 className="font-display text-2xl font-bold">{t("Administrators")}</h2>
@@ -183,7 +185,7 @@ function AdminPage() {
       {tab === "Weather diagnostics" && <AdminWeather />}
       {tab === "SMS history" && <section className="max-h-[72vh] space-y-3 overflow-y-auto">
         <h2 className="font-display text-2xl font-bold">{t("SMS advisory history")}</h2>
-        <p className="text-sm">{t("Requests are grouped by sender. Shows up to 1,000 requests from the last 30 days. A relay acceptance does not confirm delivery to the phone.")}</p>
+        <p className="text-sm">{t("Text sent means the phone confirmed sending. The recipient may still be waiting.")}</p>
         {smsHistory.length === 0 && <p className="text-sm">{t("No new SMS advisory requests recorded yet.")}</p>}
         {smsHistory.map(({ phone, queries }) => (
           <details key={phone} className="rounded-xl border border-[#643100]/25 p-3">
@@ -193,7 +195,7 @@ function AdminPage() {
                 <li key={id} className="break-words py-2 text-sm">
                   <p className="font-semibold">{city} · {t(crop)} · {t(problem)}</p>
                   <p>{new Date(at).toLocaleString("en-PH", { timeZone: "Asia/Manila" })} · {lang} · {
-                    { pending: "Pending", accepted: "Relay accepted", failed: "Relay failed" }[status]
+                    t(labels[status] || "Send status unknown")
                   }</p>
                   <details className="mt-1"><summary className="cursor-pointer">{t("Weather diagnostics")}</summary>
                     {diagnostics ? <WeatherReading data={diagnostics} /> : <p>{t("No weather snapshot recorded for this request.")}</p>}

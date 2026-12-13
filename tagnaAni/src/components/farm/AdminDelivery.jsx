@@ -68,8 +68,8 @@ export function AdminDelivery({ canDeploy, schedulerConfigured, subscriberCount,
         <button type="button" className={button} disabled={busy} onClick={() => run(drain)}>{t("Resume pending SMS broadcast")}</button>
       )}
       {jobs.length > 0 && <ul className="space-y-1 text-sm">
-        {jobs.map(({ id, kind, total, pending, accepted, failed, skipped }) =>
-          <li key={id}>{kind === "daily" ? t("Daily reminder") : t("Manual broadcast")} · {total}{" " + t("recipients ·") + " "}{accepted}{" " + t("relay accepted ·") + " "}{pending}{" " + t("pending ·") + " "}{failed}{" " + t("failed ·") + " "}{skipped}{" " + t("skipped")}</li>)}
+        {jobs.map(({ id, kind, total, pending, accepted, sent, failed, skipped }) =>
+          <li key={id}>{kind === "daily" ? t("Daily reminder") : t("Manual broadcast")} · {total}{" " + t("recipients ·") + " "}{sent || 0} {t("Text sent")} · {accepted} {t("Sent to SMS service")} · {pending}{" " + t("pending ·") + " "}{failed}{" " + t("failed ·") + " "}{skipped}{" " + t("skipped")}</li>)}
       </ul>}
       {canDeploy && <form className="space-y-3 border-t border-[#643100]/25 pt-4" onSubmit={(event) => {
         event.preventDefault();

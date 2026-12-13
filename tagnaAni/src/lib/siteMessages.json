@@ -1,4 +1,196 @@
 {
+  "Text sent": [
+    "Naipadala ang text",
+    "Napadala ang text"
+  ],
+  "Sent to SMS service": [
+    "Naipasa sa serbisyo ng SMS",
+    "Gipasa sa serbisyo sa SMS"
+  ],
+  "Not sent": [
+    "Hindi naipadala",
+    "Wala mapadala"
+  ],
+  "Send status unknown": [
+    "Walang kumpirmasyon",
+    "Walay kumpirmasyon"
+  ],
+  "Deployment requested": [
+    "Hiniling ang deployment",
+    "Gihangyo ang deployment"
+  ],
+  "Phone could not send the text": [
+    "Hindi naipadala ng telepono ang text",
+    "Wala napadala sa telepono ang text"
+  ],
+  "No response from the SMS service": [
+    "Walang tugon ang serbisyo ng SMS",
+    "Walay tubag ang serbisyo sa SMS"
+  ],
+  "SMS service rejected the request or is unavailable": [
+    "Tinanggihan ang kahilingan o walang serbisyo ng SMS",
+    "Gibalibaran ang hangyo o walay serbisyo sa SMS"
+  ],
+  "Text sent means the phone confirmed sending. The recipient may still be waiting.": [
+    "Kinumpirma ng telepono ang pagpapadala kapag nakalagay na naipadala ang text. Maaaring hindi pa ito natanggap.",
+    "Gikumpirma sa telepono ang pagpadala kon napadala ang text. Posibleng wala pa kini madawat."
+  ],
+  "Request log": [
+    "Talaan ng mga kahilingan",
+    "Talaan sa mga hangyo"
+  ],
+  "Reply status": [
+    "Katayuan ng tugon",
+    "Kahimtang sa tubag"
+  ],
+  "Relay accepted": [
+    "Tinanggap ng relay",
+    "Gidawat sa relay"
+  ],
+  "Not sent / failed": [
+    "Hindi naipadala / nabigo",
+    "Wala mapadala / napakyas"
+  ],
+  "Unconfirmed": [
+    "Hindi kumpirmado",
+    "Wala makumpirma"
+  ],
+  "Skipped": [
+    "Nilaktawan",
+    "Gilaktawan"
+  ],
+  "Render accepted": [
+    "Tinanggap ng Render",
+    "Gidawat sa Render"
+  ],
+  "Advisory": [
+    "Payo",
+    "Tambag"
+  ],
+  "Location feedback": [
+    "Tugon sa lokasyon",
+    "Tubag sa lokasyon"
+  ],
+  "Help / format": [
+    "Tulong / format",
+    "Tabang / porma"
+  ],
+  "Verification": [
+    "Pagpapatunay",
+    "Pagpamatuod"
+  ],
+  "Broadcast": [
+    "Pangmaramihang mensahe",
+    "Mensahe sa tanan"
+  ],
+  "Web climate": [
+    "Klima sa web",
+    "Klima sa web"
+  ],
+  "Redeploy": [
+    "Muling i-deploy",
+    "I-deploy pag-usab"
+  ],
+  "SMS alerts on": [
+    "SMS mula sa text, bukas",
+    "SMS pinaagi sa text, abli"
+  ],
+  "SMS alerts off": [
+    "SMS mula sa text, patay",
+    "SMS pinaagi sa text, sirado"
+  ],
+  "Web alerts on": [
+    "SMS mula sa web, bukas",
+    "SMS pinaagi sa web, abli"
+  ],
+  "Web alerts off": [
+    "SMS mula sa web, patay",
+    "SMS pinaagi sa web, sirado"
+  ],
+  "Relay acceptance does not confirm delivery to the phone.": [
+    "Hindi garantiya ang pagtanggap ng relay na natanggap ng telepono ang SMS.",
+    "Ang pagdawat sa relay dili garantiya nga nadawat sa telepono ang SMS."
+  ],
+  "Latest 1,000 entries within 30 days. Times in PHT.": [
+    "Pinakahuling 1,000 tala sa loob ng 30 araw. Oras sa Pilipinas.",
+    "Labing bag-ong 1,000 ka tala sulod sa 30 ka adlaw. Oras sa Pilipinas."
+  ],
+  "Search requests": [
+    "Maghanap ng kahilingan",
+    "Pangitaa ang hangyo"
+  ],
+  "Username, number, crop or city": [
+    "Username, numero, pananim o lungsod",
+    "Username, numero, tanom o siyudad"
+  ],
+  "Request type": [
+    "Uri ng kahilingan",
+    "Matang sa hangyo"
+  ],
+  "All requests": [
+    "Lahat ng kahilingan",
+    "Tanang hangyo"
+  ],
+  "Show full numbers": [
+    "Ipakita ang buong numero",
+    "Ipakita ang tibuok numero"
+  ],
+  "Refresh failed. Displayed records may be outdated.": [
+    "Hindi na-update. Maaaring luma ang mga tala.",
+    "Wala ma-update. Posibleng daan ang mga tala."
+  ],
+  "No matching requests": [
+    "Walang katugmang kahilingan",
+    "Walay katugbang nga hangyo"
+  ],
+  "Previous SMS history": [
+    "Dating tala ng SMS",
+    "Daang tala sa SMS"
+  ],
+  "Attempts": [
+    "Mga pagtatangka",
+    "Mga pagsulay"
+  ],
+  "Retry after": [
+    "Subukan muli pagkatapos ng",
+    "Sulayan pag-usab human sa"
+  ],
+  "Show more": [
+    "Ipakita pa",
+    "Ipakita pa"
+  ],
+  "Relay result unknown": [
+    "Walang kumpirmasyon sa relay",
+    "Walay kumpirmasyon gikan sa relay"
+  ],
+  "Relay rejected or unavailable": [
+    "Tinanggihan o walang relay",
+    "Gibalibaran o walay relay"
+  ],
+  "Request processing failed": [
+    "Nabigo ang pagproseso",
+    "Napakyas ang pagproseso"
+  ],
+  "No final update": [
+    "Walang huling resulta",
+    "Walay kataposang resulta"
+  ],
+  "Render rejected request": [
+    "Tinanggihan ng Render",
+    "Gibalibaran sa Render"
+  ],
+  "Pending": [
+    "Nakabinbin",
+    "Naghulat"
+  ],
+  "All": [
+    "Lahat",
+    "Tanan"
+  ],
+  "Unsubscribed": [
+    "Hindi na naka-subscribe",
+    "Wala na nagsubscribe"
+  ],
   "Today's daily SMS batch": ["Mga pang-araw-araw na SMS ngayon", "Mga adlaw-adlaw nga SMS karon"],
   "SMS queue progress": ["Usad ng pila ng SMS", "Kahimtang sa pila sa SMS"],
   "Advisory reply time": ["Tagal ng pagtugon sa payo", "Oras sa pagtubag sa tambag"],

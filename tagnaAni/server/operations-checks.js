@@ -45,7 +45,7 @@ export const operationsChecks = {
     const pending = job.recipients.filter(r => !r.status).length;
     const failed = count("failed");
     return result(failed ? "Partial" : pending ? "In progress" : job.recipients.length ? "Completed" : "Idle",
-      `Today's batch created ${new Date(job.createdAt).toLocaleTimeString("en-PH", { timeZone: "Asia/Manila" })} PHT · ${job.recipients.length} recipients, ${count("accepted")} relay accepted, ${pending} pending, ${count("skipped")} skipped, ${failed} failed.`);
+      `Today's batch created ${new Date(job.createdAt).toLocaleTimeString("en-PH", { timeZone: "Asia/Manila" })} PHT · ${job.recipients.length} recipients, ${job.recipients.filter(r=>r.phoneResult==="sent").length} confirmed sent, ${job.recipients.filter(r=>r.status==="accepted"&&!r.phoneResult).length} sent to SMS service, ${pending} pending, ${count("skipped")} skipped, ${failed} failed.`);
   },
   replyTiming(state, now) {
     const rows = (state.smsQueries || []).filter(q => now - q.at < day);
@@ -56,14 +56,14 @@ export const operationsChecks = {
     const percentile = p => times[Math.ceil(times.length * p) - 1].toFixed(1);
     return result(stale || failed ? "Partial" : times.length ? "Activity recorded" : "Awaiting activity",
       `Last 24h of retained advisories · ${failed} failed, ${stale} pending over 2 min. ` +
-      (times.length ? `Server receipt to relay acceptance (${times.length} timed): median ${percentile(0.5)} s, 95th percentile ${percentile(0.95)} s.` : "No completed timing samples yet."));
+      (times.length ? `Time until SMS service accepted the request (${times.length} timed): median ${percentile(0.5)} s, 95th percentile ${percentile(0.95)} s.` : "No completed timing samples yet."));
   },
   advisoryWeather(state, now) {
     const rows = (state.smsQueries || []).filter(q => now - q.at < day && q.status === "accepted" && q.diagnostics);
-    if (!rows.length) return result("Awaiting activity", "No relay-accepted advisory with a weather snapshot in the last 24h.");
+    if (!rows.length) return result("Awaiting activity", "No advisory sent to the SMS service with a weather snapshot in the last 24h.");
     const incomplete = rows.filter(q => !Number.isFinite(q.diagnostics.smsTemp) || !Number.isFinite(q.diagnostics.smsHeat)).length;
     const fallback = rows.filter(q => q.diagnostics.source === "MET Norway").length;
-    return result(incomplete ? "Partial" : "Working", `Last 24h of retained advisories · ${rows.length} relay accepted, ${incomplete} missing temperature or heat index, ${fallback} used MET Norway fallback.` +
+    return result(incomplete ? "Partial" : "Working", `Last 24h of retained advisories · ${rows.length} sent to SMS service, ${incomplete} missing temperature or heat index, ${fallback} used MET Norway fallback.` +
       (incomplete ? " Open SMS history to inspect the affected weather snapshots." : ""));
   },
   inputIssues(state, now) {

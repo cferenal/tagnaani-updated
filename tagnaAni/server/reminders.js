@@ -1,3 +1,4 @@
+import { batchRow, failure } from "./request-log.js";
 import { randomUUID } from "node:crypto";
 import { advisory, sendSms } from "./sms.js";
 
@@ -17,6 +18,7 @@ export function enqueue(state, kind, message = "", now = Date.now()) {
     .map(([phone]) => ({ phone, attempts: 0 }));
   const job = { id, kind, message, createdAt: now, recipients };
   state.smsJobs.push(job);
+  for(const entry of recipients) batchRow(state,job,entry,now);
   return job;
 }
 
@@ -24,7 +26,8 @@ export function summaries(state) {
   return (state.smsJobs || []).filter((job) => job.createdAt > Date.now() - ttl).map(({ id, kind, recipients }) => ({
     id, kind, total: recipients.length,
     pending: recipients.filter((entry) => !entry.status).length,
-    accepted: recipients.filter(({ status }) => status === "accepted").length,
+    sent: recipients.filter(r=>r.phoneResult==="sent").length,
+    accepted: recipients.filter(r=>r.status==="accepted" && !r.phoneResult).length,
     failed: recipients.filter(({ status }) => status === "failed").length,
     skipped: recipients.filter(({ status }) => status === "skipped").length,
   }));
@@ -41,7 +44,7 @@ export async function drainSms(change, schedule = false) {
     for (const job of state.smsJobs || []) {
       if (job.createdAt <= now - ttl || (!schedule && job.kind === "daily")) continue;
       for (const entry of job.recipients) {
-        if (!entry.status && !state.subscriptions[entry.phone]?.subscribed) entry.status = "skipped";
+        if (!entry.status && !state.subscriptions[entry.phone]?.subscribed) { entry.status = "skipped"; batchRow(state,job,entry,now); }
         if (!entry.status) pending.push({ job, entry });
       }
     }
@@ -53,19 +56,26 @@ export async function drainSms(change, schedule = false) {
     const { job, entry } = next;
     const token = randomUUID();
     state.smsLease = { token, until: now + leaseMs };
+    entry.receiptId = randomUUID();
     entry.attempts++;
-    return { token, jobId: job.id, phone: entry.phone, kind: job.kind, message: job.message,
+    delete entry.retryAt;
+    delete entry.reason;
+    batchRow(state,job,entry,now);
+    return { token, receiptId:entry.receiptId, jobId: job.id, phone: entry.phone, kind: job.kind, message: job.message,
       subscription: state.subscriptions[entry.phone], pending: pending.length };
   });
   if (!claim.token) return claim;
 
   let accepted = false;
+  let stage = "prepare", failed;
   try {
     const body = claim.kind === "daily" ? await advisory(claim.subscription) : claim.message;
-    await sendSms(claim.phone, body + "\nANI ALERTS OFF to stop.");
+    stage = "relay";
+    await sendSms(claim.phone, body + "\nANI ALERTS OFF to stop.",claim.receiptId);
     accepted = true;
   } catch (error) {
-    console.warn("Tagna-Ani reminder relay failed:", error.code || error.name);
+    failed = failure(error,stage);
+    console.warn("Tagna-Ani SMS", claim.receiptId, failed[1]);
   }
   return change((state) => {
     if (state.smsLease?.token !== claim.token) return { pending: claim.pending, retryAfterMs: pacingMs };
@@ -76,9 +86,22 @@ export async function drainSms(change, schedule = false) {
     const entry = job?.recipients.find(({ phone }) => phone === claim.phone);
     if (entry) {
       job.lastProgressAt = now;
+      if (entry.phoneResult) {
+        entry.status = entry.phoneResult === "sent" ? "accepted" : "failed";
+        return {pending:claim.pending-1,retryAfterMs:pacingMs,accepted:entry.status==="accepted"};
+      }
       if (accepted) entry.status = "accepted";
-      else if (entry.attempts >= 3) entry.status = "failed";
-      else entry.retryAt = now + 30_000;
+      else {
+        entry.reason = failed[1];
+        if (failed[0] === "unknown") entry.uncertain = true;
+        if (entry.attempts >= 3) entry.status = "failed";
+        else entry.retryAt = now + 30_000;
+      }
+      batchRow(state,job,entry,now);
+      if(entry.status==="failed" && entry.uncertain) {
+        state.requestLog[0].status="unknown";
+        state.requestLog[0].reason="Relay result unknown";
+      }
     }
     return { pending: summaries(state).filter(({ kind }) => schedule || kind !== "daily")
       .reduce((total, job) => total + job.pending, 0), retryAfterMs: pacingMs, accepted };

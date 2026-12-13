@@ -1,3 +1,4 @@
+import { begin, finish, failure, requestRows, recordResult } from "./request-log.js";
 import { systemChecks } from "../src/lib/system-checks.js";
 import { recordLocationFeedback } from "./operations-checks.js";
 import { runSystemCheck } from "./system-checks.js";
@@ -148,7 +149,7 @@ function groupedSmsQueries(state) {
   state.smsQueries = recentSmsQueries(state, Date.now());
   for (const { phone, ...query } of state.smsQueries) {
     if (!groups.has(phone)) groups.set(phone, []);
-    groups.get(phone).push(query);
+    groups.get(phone).push({...query,status:query.phoneResult || query.status});
   }
   return Array.from(groups, ([phone, queries]) => ({ phone, queries }));
 }
@@ -259,6 +260,17 @@ export function createTagnaApi() {
       const forwardedIp = process.env.RENDER === "true" && req.headers["x-forwarded-for"]?.split(",").at(-1)?.trim();
       const network = forwardedIp || req.socket.remoteAddress || "unknown";
 
+      if (post && path === "/sms/status") {
+        const secret = process.env.SMS_STATUS_SECRET;
+        if (!secret || !equalSecret(req.headers.authorization, "Bearer " + secret)) fail(403, "Invalid status credentials.");
+        if (typeof data.reply_id !== "string" || !/^[a-f0-9-]{36}$/.test(data.reply_id) ||
+            !["sent","failed"].includes(data.status)) fail(400, "Invalid SMS result.");
+        const result = await change(state=>recordResult(state,data.reply_id,data.status));
+        if (result === "missing") fail(404,"Unknown or expired SMS attempt.");
+        if (result === "conflict") fail(409,"Conflicting SMS result.");
+        if (result === "saved") console.info("Tagna-Ani SMS", data.reply_id, data.status==="sent"?"Text sent by phone":"Phone failed to send text");
+        return json(200,{ok:true});
+      }
       if (post && (path === "/sms/inbound" || path === "/sms/twilio")) {
         const twilio = path.endsWith("/twilio");
         const authorized = twilio
@@ -278,8 +290,9 @@ export function createTagnaApi() {
         if (!phone || !command) return respond();
         if (twilio && data.AccountSid !== process.env.TWILIO_ACCOUNT_SID) fail(403, "Unexpected SMS account.");
         limit(`sms:${phone}`, 20, 15 * minute);
-        if (command.kind === "lookup") command = await resolveSmsLocation(command);
+        if (command.kind === "lookup") command = { ...command, ...await resolveSmsLocation(command) };
         const messageId = hash(inboundId ? `${twilio}:${inboundId}` : `${phone}:${message}:${Math.floor(Date.now() / (5 * minute))}`);
+        const receiptId = randomUUID();
         const delivery = await change((state) => {
           const now = Date.now();
           for (const [id, record] of Object.entries(state.messages)) {
@@ -288,6 +301,10 @@ export function createTagnaApi() {
           state.lastInboundCommand = now;
           const prior = state.messages[messageId];
           if (prior?.sent || prior?.lease > now) return null;
+          begin(state,messageId,phone,command,receivedAt);
+          state.requestLog[0].receiptId = receiptId;
+          const oldQuery = state.smsQueries?.find(q=>q.id===messageId);
+          if(oldQuery) delete oldQuery.phoneResult;
           if (prior) {
             prior.lease = now + minute;
             return prior;
@@ -307,6 +324,7 @@ export function createTagnaApi() {
           return record;
         });
         if (delivery) {
+          let stage = "prepare";
           try {
             let message = delivery.reply;
             if (typeof message !== "string") {
@@ -317,10 +335,14 @@ export function createTagnaApi() {
               });
               message = report.message;
             }
-            await sendSms(phone, message);
+            stage = "relay";
+            await sendSms(phone, message,receiptId);
           } catch (err) {
             await change((state) => {
+              if(state.requestLog?.find(r=>r.id===messageId)?.phoneResult==="sent") return;
               state.messages[messageId].lease = 0;
+              finish(state,messageId,...failure(err,stage));
+              console.warn("Tagna-Ani SMS", receiptId, failure(err,stage)[1]);
               updateSmsQuery(state, messageId, "failed");
             });
             throw err;
@@ -329,6 +351,7 @@ export function createTagnaApi() {
             const record = state.messages[messageId];
             record.sent = true;
             delete record.reply;
+            finish(state,messageId,"accepted");
             updateSmsQuery(state, messageId, "accepted");
           });
         }
@@ -402,6 +425,7 @@ export function createTagnaApi() {
       let resetDelivery;
       let reverse;
       let climatePoint;
+      let webId;
       let weatherZips;
       let checkId;
       let deployHook;
@@ -434,6 +458,8 @@ export function createTagnaApi() {
             fail(400, "Choose a Philippine farm location.");
           }
           limit(`climate:${user.id}`, 30, 15 * minute);
+          webId = randomUUID();
+          begin(state,webId,"",{kind:"climate",city:user.farm?.city},Date.now(),user.username);
           climatePoint = { lat, lon };
           return {};
         }
@@ -504,6 +530,9 @@ export function createTagnaApi() {
           const current = state.subscriptions[user.phone];
           const farm = user.farm;
           if (data.subscribed && !current && !(farm?.city && farm?.crop && farm?.problem)) fail(400, "Complete your farm setup first.");
+          const subscriptionId = randomUUID();
+          begin(state,subscriptionId,user.phone,{kind:data.subscribed?"web alerts on":"web alerts off"},Date.now(),user.username);
+          finish(state,subscriptionId,"completed");
           if (current || data.subscribed) {
             state.subscriptions[user.phone] = {
               ...current, ...(!current && { city: farm?.city, crop: farm?.crop, problem: farm?.problem,
@@ -517,6 +546,7 @@ export function createTagnaApi() {
         }
         if (path.startsWith("/admin/")) {
           if (user.role !== "admin") fail(403, "Administrator access required.");
+          if (path === "/admin/requests" && !post) return {rows: requestRows(state)};
           if (path === "/admin/system-check" && post) {
             if (typeof data.id !== "string" || !Object.hasOwn(systemChecks, data.id)) fail(400, "Unknown system check.");
             limit(`system-check:${user.id}:${data.id}`, 6, minute);
@@ -569,6 +599,8 @@ export function createTagnaApi() {
               fail(503, "Configure the Render deploy hook first.");
             }
             if ((state.lastDeployRequest || 0) > Date.now() - 5 * minute) fail(429, "Wait five minutes before requesting another deployment.");
+            webId = randomUUID();
+            begin(state,webId,"",{kind:"redeploy"},Date.now(),user.username);
             state.lastDeployRequest = Date.now();
             audit(state, user, { username: "Tagna-Ani" }, "Requested redeploy");
             return { ok: true };
@@ -666,11 +698,26 @@ export function createTagnaApi() {
         }));
         return json(200, { results });
       }
-      if (climatePoint) return json(200, { climate: await monthlyClimate(climatePoint) });
+      if (climatePoint) {
+        let climate;
+        try { climate = await monthlyClimate(climatePoint); }
+        catch (err) {
+          await change(state=>finish(state,webId,"failed","Request processing failed"));
+          throw err;
+        }
+        await change(state=>finish(state,webId,"completed"));
+        return json(200, {climate});
+      }
       if (reverse) return json(200, { location: await reverseLocation(reverse.lat, reverse.lon) });
       if (drain) return json(200, await drainSms(change));
       if (deployHook) {
-        const response = await fetch(deployHook, { method: "POST", redirect: "error", signal: AbortSignal.timeout(8000) });
+        let response;
+        try { response = await fetch(deployHook, { method: "POST", redirect: "error", signal: AbortSignal.timeout(8000) }); }
+        catch(err) {
+          await change(state=>finish(state,webId,"unknown","No final update"));
+          throw err;
+        }
+        await change(state=>finish(state,webId,response.ok?"requested":"failed",response.ok?"":"Render rejected request"));
         if (!response.ok) fail(502, "Render did not accept this deploy request.");
       }
       if (resetDelivery) {

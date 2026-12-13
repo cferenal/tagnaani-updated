@@ -144,7 +144,7 @@ export function verifyTwilio(signature, publicUrl, data, authToken) {
   return equalSecret(signature, createHmac("sha1", authToken).update(value).digest("base64"));
 }
 
-export async function sendSms(phone, message) {
+export async function sendSms(phone, message, receiptId) {
   const { TWILIO_ACCOUNT_SID: sid, TWILIO_AUTH_TOKEN: token, TWILIO_FROM_NUMBER: from,
     MACRODROID_REPLY_URL: macro } = process.env;
   let response;
@@ -159,12 +159,14 @@ export async function sendSms(phone, message) {
   } else if (macro) {
     const url = new URL(macro);
     if (url.protocol !== "https:" || url.hostname !== "trigger.macrodroid.com") throw new Error("Invalid SMS relay configuration.");
+    if (receiptId) url.searchParams.set("reply_id",receiptId);
     url.searchParams.set("reply_number", phone);
     url.searchParams.set("reply_text", message);
     response = await fetch(url, { signal, redirect: "error" });
   } else {
     throw new Error("No outbound SMS transport configured.");
   }
+  if (receiptId) console.info("Tagna-Ani SMS", receiptId, response.ok ? "Sent to SMS service. Phone confirmation pending." : "SMS service returned HTTP " + response.status);
   if (!response.ok) {
     throw Object.assign(new Error("SMS provider rejected the request."), { code: `SMS_HTTP_${response.status}` });
   }
